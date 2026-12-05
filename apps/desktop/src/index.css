@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { /* light: classic grey workbench */
+  --bg: 236 238 242; --panel: 255 255 255; --raised: 224 228 235; --border: 200 206 216;
+  --fg: 28 32 42; --muted: 100 110 128; --accent: 30 100 200; --ok: 22 150 70; --danger: 200 40 40;
+}
+.dark {
+  --bg: 30 33 41; --panel: 38 42 52; --raised: 49 54 66; --border: 68 75 92;
+  --fg: 226 230 238; --muted: 140 149 168; --accent: 96 165 250; --ok: 52 200 110; --danger: 245 110 110;
+}
+html, body, #root { height: 100%; overflow: hidden; }
+body { @apply bg-bg text-fg antialiased; font: 13px/1.35 "Segoe UI", Inter, system-ui, sans-serif; }
+input, select, textarea { @apply rounded-sm border border-border bg-panel px-2 py-1 text-fg outline-none focus:border-accent; }
+button:disabled { @apply cursor-not-allowed opacity-40; }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--border)); border: 3px solid rgb(var(--panel)); border-radius: 8px; }

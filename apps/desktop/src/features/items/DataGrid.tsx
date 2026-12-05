@@ -1,0 +1,64 @@
+import { useMemo, useState } from "react";
+import { ArrowUp, ArrowDown, KeyRound } from "lucide-react";
+import type { Item } from "@nosql-studio/shared-types";
+
+const show = (v: unknown) => (v === undefined ? "" : v === null ? "NULL" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const cmp = (a: unknown, b: unknown) => {
+  if (a === undefined) return b === undefined ? 0 : 1;
+  if (b === undefined) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return show(a).localeCompare(show(b), undefined, { numeric: true });
+};
+
+interface Props { items: Item[]; keyNames: string[]; selected: number | null; onSelect: (i: number) => void; onOpen: (i: number) => void }
+
+export function DataGrid({ items, keyNames, selected, onSelect, onOpen }: Props) {
+  const [sort, setSort] = useState<{ col: string; dir: 1 | -1 } | null>(null);
+
+  const columns = useMemo(() => {
+    const all = new Set<string>();
+    items.forEach((i) => Object.keys(i).forEach((k) => all.add(k)));
+    return [...keyNames, ...[...all].filter((k) => !keyNames.includes(k)).sort()];
+  }, [items, keyNames]);
+
+  const order = useMemo(() => {
+    const idx = items.map((_, i) => i);
+    if (sort) idx.sort((a, b) => cmp(items[a][sort.col], items[b][sort.col]) * sort.dir);
+    return idx;
+  }, [items, sort]);
+
+  const toggleSort = (col: string) => setSort((s) => (s?.col !== col ? { col, dir: 1 } : s.dir === 1 ? { col, dir: -1 } : null));
+
+  if (items.length === 0) return <div className="grid h-full place-items-center text-muted">No items</div>;
+
+  return (
+    <table className="w-max min-w-full border-collapse">
+      <thead className="sticky top-0 z-10 bg-raised">
+        <tr>
+          <th className="w-10 border border-border px-1 py-1 text-right font-normal text-muted">#</th>
+          {columns.map((c) => (
+            <th key={c} onClick={() => toggleSort(c)} className="cursor-pointer select-none whitespace-nowrap border border-border px-2 py-1 text-left font-medium hover:bg-border/50">
+              <span className="inline-flex items-center gap-1">
+                {keyNames.includes(c) && <KeyRound size={11} className="text-amber-500" />}{c}
+                {sort?.col === c && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+              </span>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {order.map((i, row) => (
+          <tr key={i} onClick={() => onSelect(i)} onDoubleClick={() => onOpen(i)} className={selected === i ? "bg-accent/25" : row % 2 ? "bg-raised/30" : ""}>
+            <td className="border border-border px-1 py-0.5 text-right text-muted">{row + 1}</td>
+            {columns.map((c) => {
+              const v = items[i][c];
+              return (
+                <td key={c} title={show(v)} className={`max-w-[340px] truncate whitespace-nowrap border border-border px-2 py-0.5 ${v === null ? "italic text-muted" : typeof v === "number" ? "text-right" : ""}`}>{show(v)}</td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

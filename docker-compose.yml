@@ -1,0 +1,19 @@
+services:
+  studio:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000" # localhost only: the app has no login, so don't expose it to your network
+    environment:
+      # Pick ONE way to authenticate. Anything set here (or in a .env file) is passed through.
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      # Saved connections are kept in the studio-data volume. Set a passphrase to also store access keys (encrypted).
+      STUDIO_SECRET: ${STUDIO_SECRET:-}
+    volumes:
+      - ~/.aws:/home/node/.aws:ro # lets the "AWS profile" option use your existing profiles
+      - studio-data:/data
+    restart: unless-stopped
+volumes:
+  studio-data:

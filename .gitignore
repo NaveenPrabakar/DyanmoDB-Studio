@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-electron/
+dist-server/
+out/
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+/data/
+connections.json
+operations.jsonl
+queries.json
+connections.json.tmp
+queries.json.tmp
+
+# Test output, caches, and logs
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.tmp
+
+# Local OS and IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.iml
+*.swp

@@ -1,0 +1,65 @@
+import type { Result, StudioApi } from "@nosql-studio/shared-types";
+
+const post = async <T>(url: string, body: unknown = {}): Promise<Result<T>> => {
+  try {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+};
+
+const httpStudio: StudioApi = {
+  openConnection: (config) => post("/api/connection/open", config),
+  closeConnection: () => post("/api/connection/close"),
+  describeTable: (name) => post("/api/table/describe", { name }),
+  listOperations: (limit) => post("/api/ops/list", { limit }),
+  restoreOperation: (id) => post("/api/ops/restore", { id }),
+  clearOperations: () => post("/api/ops/clear"),
+  createTable: (spec) => post("/api/table/create", spec),
+  alterTable: (table, change) => post("/api/table/alter", { table, change }),
+  deleteTable: (table, confirmName) => post("/api/table/delete", { table, confirmName }),
+  executeStatement: (req) => post("/api/stmt/execute", req),
+  startExport: (req) => post("/api/export/start", req),
+  jobStatus: (id) => post("/api/job/status", { id }),
+  cancelJob: (id) => post("/api/job/cancel", { id }),
+  previewImport: (uploadId, table) => post("/api/import/preview", { uploadId, table }),
+  startImport: (uploadId, table) => post("/api/import/start", { uploadId, table }),
+  // Web: the browser downloads the finished file straight from the server.
+  saveExport: async (id) => {
+    const a = document.createElement("a");
+    a.href = `/api/export/${encodeURIComponent(id)}/download`;
+    a.click();
+    return { ok: true, data: { saved: true } };
+  },
+  // Web: native file picker, then the file is streamed to the server.
+  pickImportFile: () =>
+    new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,.jsonl,.ndjson";
+      input.oncancel = () => resolve({ ok: true, data: null });
+      input.onchange = async () => {
+        const f = input.files?.[0];
+        if (!f) return resolve({ ok: true, data: null });
+        try {
+          const res = await fetch("/api/import/upload", { method: "POST", headers: { "x-file-name": encodeURIComponent(f.name), "content-type": "application/octet-stream" }, body: f });
+          resolve(await res.json());
+        } catch (e) { resolve({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
+      };
+      input.click();
+    }),
+  listConnections: () => post("/api/connections/list"),
+  saveConnection: (config) => post("/api/connections/save", config),
+  deleteConnection: (id) => post("/api/connections/delete", { id }),
+  listQueries: () => post("/api/queries/list"),
+  saveQuery: (input) => post("/api/queries/save", input),
+  deleteQuery: (id) => post("/api/queries/delete", { id }),
+  listTables: () => post("/api/table/list"),
+  queryItems: (req) => post("/api/items/query", req),
+  putItem: (table, item) => post("/api/items/put", { table, item }),
+  deleteItem: (table, key) => post("/api/items/delete", { table, key }),
+};
+
+/** Inside Electron the preload bridge exists; in the browser (Docker) we talk to the server instead. */
+export const studio: StudioApi = typeof window !== "undefined" && window.studio ? window.studio : httpStudio;

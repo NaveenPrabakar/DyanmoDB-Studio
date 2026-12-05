@@ -1,0 +1,10 @@
+{
+  "name": "nosql-studio",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "npm run dev -w @nosql-studio/desktop",
+    "build": "npm run build -w @nosql-studio/desktop",
+    "typecheck": "npm run typecheck -w @nosql-studio/desktop"
+  }
+}

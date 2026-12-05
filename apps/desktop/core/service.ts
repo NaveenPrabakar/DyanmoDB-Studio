@@ -1,0 +1,380 @@
+import { z } from "zod";
+import type { ConnectionConfig, Item, CreateTableSpec, ExportRequest, JobStatus, ItemsRequest, TableChange, Result, StatementRequest, StudioApi } from "@nosql-studio/shared-types";
+import * as transfer from "./transfer";
+import { appendOp, clearOps, getOp, listOps, type NewOp } from "./oplog";
+import { canStoreSecrets, deleteSaved, listSaved, saveConnection, withStoredSecrets } from "./connections";
+import { deleteQuery, listQueries, saveQuery } from "./queries";
+import type { SaveQueryInput } from "@nosql-studio/shared-types";
+import { createAdapter, registerAdapter, type DatabaseAdapter } from "@nosql-studio/database-core";
+import { DynamoDbAdapter } from "@nosql-studio/dynamodb-adapter";
+
+registerAdapter("dynamodb", () => new DynamoDbAdapter());
+
+const opt = z.string().optional();
+const ConnectionSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1, "Give the connection a name"),
+  engine: z.literal("dynamodb"),
+  region: z.string().min(1, "Region is required"),
+  auth: z.enum(["profile", "keys", "local", "default"]),
+  profile: opt,
+  accessKeyId: opt,
+  secretAccessKey: opt,
+  sessionToken: opt,
+  endpoint: opt,
+  readOnly: z.boolean().optional(),
+  allowSchemaChanges: z.boolean().optional(),
+});
+
+const NAME = /^[A-Za-z0-9_.-]{3,255}$/;
+const KeyDefSchema = z.object({ name: z.string().min(1, "Key names can't be empty").max(255), type: z.enum(["S", "N", "B"]) });
+const BillingSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("on-demand") }),
+  z.object({ mode: z.literal("provisioned"), read: z.number().int().min(1).max(40000), write: z.number().int().min(1).max(40000) }),
+]);
+const GsiSchema = z.object({
+  name: z.string().regex(NAME, "Index names are 3-255 characters: letters, digits, _ . -"),
+  partitionKey: KeyDefSchema, sortKey: KeyDefSchema.optional(), projection: z.enum(["ALL", "KEYS_ONLY"]),
+  provisioned: z.object({ read: z.number().int().min(1), write: z.number().int().min(1) }).optional(),
+});
+const CreateTableSchema = z.object({
+  name: z.string().regex(NAME, "Table names are 3-255 characters: letters, digits, _ . -"),
+  partitionKey: KeyDefSchema, sortKey: KeyDefSchema.optional(), billing: BillingSchema,
+  deletionProtection: z.boolean().optional(), gsis: z.array(GsiSchema).max(20),
+});
+const ChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("addGsi"), gsi: GsiSchema }),
+  z.object({ kind: z.literal("deleteGsi"), indexName: z.string().min(1), confirmName: z.string() }),
+  z.object({ kind: z.literal("billing"), billing: BillingSchema }),
+  z.object({ kind: z.literal("deletionProtection"), enabled: z.boolean() }),
+  z.object({ kind: z.literal("ttl"), enabled: z.boolean(), attribute: z.string().min(1).max(255).optional() }),
+]);
+const ItemSchema = z.record(z.unknown());
+const ExportSchema = z.object({
+  name: z.string().max(100).default("export"),
+  format: z.enum(["json", "jsonl", "csv"]),
+  maxRows: z.number().int().positive().optional(),
+  source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("query"), request: z.object({
+      table: z.string().min(1), mode: z.enum(["scan", "query"]), indexName: opt, keyCondition: opt, filter: opt,
+      names: z.record(z.string()).optional(), values: z.record(z.unknown()).optional(), forward: z.boolean().optional(),
+    }) }),
+    z.object({ kind: z.literal("statement"), statement: z.string().trim().min(1).max(8192), parameters: z.array(z.unknown()).optional() }),
+  ]),
+});
+const StatementSchema = z.object({
+  statement: z.string().trim().min(1, "Enter a statement").max(8192, "Statement is too long (8 KB max)"),
+  parameters: z.array(z.unknown()).optional(),
+  limit: z.number().int().min(1).max(1000).optional(),
+  nextToken: z.string().optional(),
+});
+const SaveQuerySchema = z.object({
+  id: z.string().optional(),
+  name: z.string().trim().min(1, "Give the query a name").max(100),
+  folder: z.string().trim().max(100).optional(),
+  statement: z.string().trim().min(1, "Enter a statement").max(8192, "Statement is too long (8 KB max)"),
+  parameters: z.array(z.unknown()).optional(),
+  favorite: z.boolean().optional(),
+});
+const ItemsRequestSchema = z.object({
+  table: z.string().min(1),
+  mode: z.enum(["scan", "query"]),
+  indexName: opt,
+  keyCondition: opt,
+  filter: opt,
+  names: z.record(z.string()).optional(),
+  values: z.record(z.unknown()).optional(),
+  limit: z.number().int().min(1).max(1000),
+  startKey: ItemSchema.optional(),
+  forward: z.boolean().optional(),
+});
+
+let readOnly = true;
+let allowSchema = false; // create/delete tables and indexes, billing, TTL: its own switch, never implied by read/write
+let adapter: DatabaseAdapter | null = null; // the one active connection; credentials live only in this process
+
+const live = () => {
+  if (!adapter) throw new Error("Not connected");
+  return adapter;
+};
+const writable = () => {
+  if (readOnly) throw new Error("This connection is read-only. Reconnect with Read-only turned off to change data.");
+  return live();
+};
+
+const schemaWritable = () => {
+  if (!allowSchema) throw new Error('Schema changes are switched off for this connection. Edit the connection and turn on "Allow schema changes" (it needs read/write access).');
+  return live();
+};
+
+// ---------------- operation log ----------------
+type Conn = { id: string; name: string; region: string };
+let current: Conn | null = null;
+const keyCache = new Map<string, string[]>(); // key attribute names per table, cleared on connect and schema changes
+
+const record = (op: Omit<NewOp, "connection">, conn: Conn | null = current) =>
+  appendOp({ connection: conn ?? { id: "", name: "(not connected)", region: "" }, ...op });
+
+/** Runs a change and logs how it went, success or failure. The outcome is recorded either way, then re-thrown. */
+async function audited<T>(op: Omit<NewOp, "connection" | "ok" | "error" | "ms">, fn: () => Promise<T>, after?: (r: T) => Partial<NewOp>): Promise<T> {
+  const t0 = Date.now();
+  try {
+    const r = await fn();
+    const extra = after?.(r) ?? {};
+    record({ ...op, ...extra, details: { ...op.details, ...extra.details }, ok: true, ms: Date.now() - t0 });
+    return r;
+  } catch (e) {
+    // Nothing changed, so don't claim it did and never offer a restore.
+    record({ ...op, summary: `Failed: ${op.summary}`, restorable: undefined, ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - t0 });
+    throw e;
+  }
+}
+
+const MAX_IMAGE = 50_000; // bigger than this and the item isn't copied into the log
+const small = (v: Item | null | undefined) => (v && JSON.stringify(v).length <= MAX_IMAGE ? v : undefined);
+const fmtKey = (key?: Item) => (key ? Object.entries(key).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ").slice(0, 140) : "?");
+const tableOf = (statement: string) => /(?:from|into|update)\s+"([^"]+)"/i.exec(statement)?.[1];
+
+async function keyNames(a: DatabaseAdapter, table: string): Promise<string[]> {
+  const k = `${current?.id}:${table}`;
+  const hit = keyCache.get(k);
+  if (hit) return hit;
+  const names = (await a.describeTable(table)).keys.map((x) => x.name);
+  keyCache.set(k, names);
+  return names;
+}
+
+/** Reads the item as it is right now, so a later restore is possible. null = it doesn't exist; undefined = couldn't tell. */
+async function snapshot(a: DatabaseAdapter, table: string, key: Item): Promise<{ before: Item | null | undefined; note?: string }> {
+  try { return { before: await a.getItem(table, key) }; }
+  catch (e) { return { before: undefined, note: `Previous version not captured: ${e instanceof Error ? e.message : String(e)}` }; }
+}
+
+const wrap = async <T>(fn: () => Promise<T>): Promise<Result<T>> => {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (e) {
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues.map((i) => i.message).join("; ") };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+};
+
+/** The real implementation of StudioApi. Electron (IPC) and the web server (HTTP) both just forward to this. */
+// pickImportFile and saveExport are platform-specific (native dialogs / browser), so each host provides them.
+export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
+  openConnection: (raw) =>
+    wrap(async () => {
+      const config = withStoredSecrets(ConnectionSchema.parse(raw) as ConnectionConfig); // fills in stored keys when the UI sent none
+      const who: Conn = { id: config.id, name: config.name, region: config.region };
+      try {
+        const next = createAdapter(config.engine);
+        await next.connect(config);
+        const tables = await next.listTables();
+        await adapter?.disconnect();
+        adapter = next;
+        readOnly = config.readOnly ?? true;
+        allowSchema = !readOnly && config.allowSchemaChanges === true;
+        current = who;
+        keyCache.clear();
+        const { id, name, engine, region, endpoint } = config;
+        const mode = readOnly ? "read-only" : allowSchema ? "read/write + schema changes" : "read/write";
+        // Only the auth *method* is logged, never keys or tokens.
+        record({ kind: "connection.open", summary: `Connected to ${name} (${region}${endpoint ? `, ${endpoint}` : ""}) as ${mode}`, ok: true, details: { auth: config.auth, readOnly, allowSchemaChanges: allowSchema, endpoint } }, who);
+        return { summary: { id, name, engine, region, endpoint, readOnly, allowSchemaChanges: allowSchema }, tables };
+      } catch (e) {
+        record({ kind: "connection.open", summary: `Could not connect to ${config.name} (${config.region})`, ok: false, error: e instanceof Error ? e.message : String(e), details: { auth: config.auth } }, who);
+        throw e;
+      }
+    }),
+
+  closeConnection: () =>
+    wrap(async () => {
+      if (adapter && current) record({ kind: "connection.close", summary: `Disconnected from ${current.name}`, ok: true });
+      await adapter?.disconnect();
+      adapter = null;
+      current = null;
+      keyCache.clear();
+      return null;
+    }),
+
+  describeTable: (name) =>
+    wrap(async () => {
+      return live().describeTable(z.string().min(1).parse(name));
+    }),
+
+  listTables: () => wrap(async () => live().listTables()),
+
+  createTable: (raw) =>
+    wrap(async () => {
+      const spec = CreateTableSchema.parse(raw) as CreateTableSpec;
+      if (spec.sortKey?.name === spec.partitionKey.name) throw new Error("The sort key must be a different attribute than the partition key.");
+      const names = spec.gsis.map((g) => g.name);
+      if (new Set(names).size !== names.length) throw new Error("Two indexes have the same name.");
+      for (const g of spec.gsis) if (g.sortKey?.name === g.partitionKey.name) throw new Error(`Index "${g.name}": the sort key must differ from the partition key.`);
+      const a = schemaWritable();
+      const idx = spec.gsis.length;
+      await audited({ kind: "schema.createTable", table: spec.name, summary: `Created table ${spec.name} (${spec.partitionKey.name}${spec.sortKey ? ` + ${spec.sortKey.name}` : ""}, ${spec.billing.mode}, ${idx} ${idx === 1 ? "index" : "indexes"})`, details: { spec } }, () => a.createTable(spec));
+      keyCache.clear();
+      return null;
+    }),
+  alterTable: (table, raw) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const change = ChangeSchema.parse(raw) as TableChange;
+      if (change.kind === "deleteGsi" && change.confirmName !== change.indexName) throw new Error("Type the index name to confirm deleting it.");
+      const a = schemaWritable();
+      const what =
+        change.kind === "addGsi" ? `Added index ${change.gsi.name} to ${t}`
+        : change.kind === "deleteGsi" ? `Deleted index ${change.indexName} from ${t}`
+        : change.kind === "billing" ? `Changed capacity of ${t} to ${change.billing.mode === "on-demand" ? "on-demand" : `provisioned ${change.billing.read}/${change.billing.write}`}`
+        : change.kind === "deletionProtection" ? `Turned deletion protection ${change.enabled ? "on" : "off"} for ${t}`
+        : `Turned TTL ${change.enabled ? `on (${change.attribute ?? "existing attribute"})` : "off"} for ${t}`;
+      await audited({ kind: "schema.alterTable", table: t, summary: what, details: { change } }, () => a.alterTable(t, change));
+      keyCache.clear();
+      return null;
+    }),
+  deleteTable: (table, confirmName) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      if (confirmName !== t) throw new Error("Type the table name to confirm deleting it.");
+      const a = schemaWritable();
+      // Best effort: keep a description of what the table looked like, since the data can't be brought back.
+      const shape = await Promise.resolve().then(() => a.describeTable(t)).then((d) => ({ keys: d.keys, indexes: d.indexes.map((i) => ({ name: i.name, kind: i.kind, keys: i.keys, projection: i.projection })), billingMode: d.billingMode, provisioned: d.provisioned, itemCount: d.itemCount, sizeBytes: d.sizeBytes })).catch(() => undefined);
+      await audited({ kind: "schema.deleteTable", table: t, summary: `Deleted table ${t}${shape?.itemCount != null ? ` (about ${shape.itemCount.toLocaleString()} items)` : ""}`, details: { tableBefore: shape } }, () => a.deleteTable(t));
+      keyCache.clear();
+      return null;
+    }),
+
+  executeStatement: (raw) =>
+    wrap(async () => {
+      const req = StatementSchema.parse(raw) as StatementRequest;
+      // PartiQL can write (INSERT/UPDATE/DELETE), so a read-only connection may only run SELECT.
+      const isSelect = /^\s*select\b/i.test(req.statement);
+      if (isSelect) return live().executeStatement(req);
+      const a = writable();
+      return audited({ kind: "statement.write", table: tableOf(req.statement), summary: req.statement.replace(/\s+/g, " ").slice(0, 160), details: { statement: req.statement, parameters: req.parameters } },
+        () => a.executeStatement(req), (r) => ({ details: { rowsReturned: r.items.length } }));
+    }),
+
+  startExport: (raw) =>
+    wrap(async () => {
+      const req = ExportSchema.parse(raw) as ExportRequest;
+      if (req.source.kind === "statement" && !/^\s*select\b/i.test(req.source.statement)) throw new Error("Only SELECT statements can be exported.");
+      if (req.source.kind === "query" && req.source.request.mode === "query" && !req.source.request.keyCondition?.trim()) throw new Error("Query mode needs a key condition.");
+      return { jobId: transfer.startExport(live(), req).id };
+    }),
+  jobStatus: (id) => wrap(async () => transfer.getJob(z.string().min(1).parse(id))),
+  cancelJob: (id) => wrap(async () => { transfer.cancelJob(z.string().min(1).parse(id)); return null; }),
+  previewImport: (uploadId, table) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      return transfer.previewImport(z.string().min(1).parse(uploadId), (await live().describeTable(t)).keys.map((k) => k.name));
+    }),
+  startImport: (uploadId, table) =>
+    wrap(async () => {
+      const a = writable(); // imports write, so read-only connections are refused here too
+      const t = z.string().min(1).parse(table);
+      const keys = (await a.describeTable(t)).keys.map((k) => k.name);
+      const conn = current;
+      const done = (st: JobStatus) =>
+        record({
+          kind: "import", table: t, ok: st.state === "done",
+          summary: `Imported ${st.rows.toLocaleString()} items into ${t} from ${st.fileName ?? "a file"}${st.failed ? `, ${st.failed.toLocaleString()} skipped or failed` : ""}`,
+          error: st.state === "cancelled" ? `Cancelled (${st.rows} items had already been written)` : st.error,
+          ms: (st.endedAt ?? Date.now()) - st.startedAt, details: { file: st.fileName, written: st.rows, failed: st.failed, firstProblem: st.note, state: st.state },
+        }, conn);
+      return { jobId: transfer.startImport(a, t, keys, z.string().min(1).parse(uploadId), done).id };
+    }),
+
+  listConnections: () => wrap(async () => ({ connections: listSaved(), canStoreSecrets: canStoreSecrets() })),
+  saveConnection: (raw) =>
+    wrap(async () => {
+      saveConnection(ConnectionSchema.parse(raw) as ConnectionConfig);
+      return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
+    }),
+  deleteConnection: (id) =>
+    wrap(async () => {
+      deleteSaved(z.string().min(1).parse(id));
+      return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
+    }),
+
+  listQueries: () => wrap(async () => ({ queries: listQueries() })),
+  saveQuery: (raw) =>
+    wrap(async () => {
+      const input = SaveQuerySchema.parse(raw) as SaveQueryInput;
+      return { queries: saveQuery(input) };
+    }),
+  deleteQuery: (id) =>
+    wrap(async () => {
+      return { queries: deleteQuery(z.string().min(1).parse(id)) };
+    }),
+
+  queryItems: (raw) =>
+    wrap(async () => {
+      const req = ItemsRequestSchema.parse(raw) as ItemsRequest;
+      if (req.mode === "query" && !req.keyCondition?.trim()) throw new Error("Query mode needs a key condition, e.g. userId = :id");
+      return live().queryItems(req);
+    }),
+
+  putItem: (table, item) =>
+    wrap(async () => {
+      const a = writable();
+      const t = z.string().min(1).parse(table);
+      const it = ItemSchema.parse(item) as Item;
+      let key: Item | undefined;
+      let snap: Awaited<ReturnType<typeof snapshot>> = { before: undefined };
+      try {
+        const names = await keyNames(a, t);
+        key = Object.fromEntries(names.map((k) => [k, it[k]]));
+        snap = await snapshot(a, t, key);
+      } catch (e) { snap = { before: undefined, note: `Previous version not captured: ${e instanceof Error ? e.message : String(e)}` }; }
+      const { before } = snap;
+      await audited(
+        { kind: "item.put", table: t, summary: `${before === null ? "Added" : before === undefined ? "Wrote" : "Replaced"} item ${fmtKey(key)}`,
+          details: { key, existed: before === undefined ? undefined : before !== null, before: small(before), after: small(it), note: snap.note ?? (before && !small(before) ? "Previous version too large to keep in the log." : undefined) },
+          restorable: key && before === null ? "delete" : key && small(before) ? "put" : undefined },
+        () => a.putItem(t, it));
+      return null;
+    }),
+
+  deleteItem: (table, key) =>
+    wrap(async () => {
+      const a = writable();
+      const t = z.string().min(1).parse(table);
+      const k = ItemSchema.parse(key) as Item;
+      const snap = await snapshot(a, t, k);
+      await audited(
+        { kind: "item.delete", table: t, summary: `Deleted item ${fmtKey(k)}${snap.before === null ? " (it did not exist)" : ""}`,
+          details: { key: k, existed: snap.before === undefined ? undefined : snap.before !== null, before: small(snap.before), note: snap.note ?? (snap.before && !small(snap.before) ? "Item too large to keep in the log, so it can't be restored." : undefined) },
+          restorable: small(snap.before) ? "put" : undefined },
+        () => a.deleteItem(t, k));
+      return null;
+    }),
+
+  // ---- the log itself ----
+  listOperations: (limit) => wrap(async () => listOps(z.number().int().min(1).max(2000).default(300).parse(limit ?? 300))),
+
+  restoreOperation: (id) =>
+    wrap(async () => {
+      const e = getOp(z.string().min(1).parse(id));
+      if (!e || !e.ok || !e.restorable || !e.table) throw new Error("This operation can't be restored.");
+      if (!current || (e.connection.id !== current.id && !(e.connection.name === current.name && e.connection.region === current.region))) throw new Error(`Connect to "${e.connection.name}" (${e.connection.region}) first. This change was made there.`);
+      const a = writable();
+      const table = e.table;
+      const key = ItemSchema.parse(e.details?.key) as Item;
+      if (e.restorable === "put") {
+        const before = ItemSchema.parse(e.details?.before) as Item;
+        await audited({ kind: "item.restore", table, summary: `Restored previous version of item ${fmtKey(key)}`, details: { restoredFrom: e.id, key, after: small(before) } }, () => a.putItem(table, before));
+      } else {
+        await audited({ kind: "item.restore", table, summary: `Removed item ${fmtKey(key)} (undoing its creation)`, details: { restoredFrom: e.id, key } }, () => a.deleteItem(table, key));
+      }
+      return null;
+    }),
+
+  clearOperations: () =>
+    wrap(async () => {
+      clearOps();
+      record({ kind: "log.clear", summary: "Operation log cleared", ok: true });
+      return null;
+    }),
+};

@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { Download, X } from "lucide-react";
+import type { ExportFormat, ExportSource } from "@nosql-studio/shared-types";
+import { studio } from "../../lib/studio";
+import { fmtBytes, useJob } from "./useJob";
+
+const FORMATS: [ExportFormat, string][] = [["json", "JSON (one array)"], ["jsonl", "JSON Lines (one item per line)"], ["csv", "CSV (nested values become JSON text)"]];
+
+export function ExportDialog({ source, name, onClose }: { source: ExportSource; name: string; onClose: () => void }) {
+  const [format, setFormat] = useState<ExportFormat>("json");
+  const [maxRows, setMaxRows] = useState("");
+  const [saved, setSaved] = useState(false);
+  const { job, error, setError, track, cancel, reset } = useJob();
+  const running = job?.state === "running";
+
+  async function start() {
+    setError(null); setSaved(false);
+    const n = maxRows.trim() ? Number(maxRows) : undefined;
+    if (n !== undefined && (!Number.isInteger(n) || n < 1)) return setError("Max rows must be a whole number, or blank for everything.");
+    const r = await studio.startExport({ source, format, name, maxRows: n });
+    if (!r.ok) return setError(r.error);
+    track(r.data.jobId);
+  }
+  async function save() {
+    if (!job) return;
+    const r = await studio.saveExport(job.id);
+    if (!r.ok) setError(r.error); else if (r.data.saved) setSaved(true);
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 grid place-items-center bg-black/50">
+      <div className="w-[520px] border border-border bg-panel shadow-xl">
+        <div className="flex items-center justify-between border-b border-border bg-raised px-3 py-1.5 font-medium">
+          Export {source.kind === "query" ? `“${name}”` : "query results"}
+          <button onClick={onClose} disabled={running} className="rounded-sm p-0.5 hover:bg-border"><X size={14} /></button>
+        </div>
+        <div className="space-y-3 p-4">
+          <div className="text-muted">
+            {source.kind === "query" ? "Exports every item matching the current scan or query, across all pages." : "Exports every row this SELECT returns, across all pages."}{" "}
+            A large export reads a lot of data and uses read capacity.
+          </div>
+          <div className="grid grid-cols-[1fr_130px] gap-3">
+            <label><span className="text-muted">Format</span>
+              <select className="mt-0.5 w-full" value={format} disabled={running} onChange={(e) => setFormat(e.target.value as ExportFormat)}>{FORMATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            </label>
+            <label><span className="text-muted">Max rows</span><input className="mt-0.5 w-full" placeholder="all" disabled={running} value={maxRows} onChange={(e) => setMaxRows(e.target.value)} /></label>
+          </div>
+
+          {job && (
+            <div className="space-y-1.5 rounded-sm border border-border bg-bg/40 p-3">
+              <div>{job.state === "running" ? "Exporting…" : job.state === "done" ? "Export complete" : job.state === "cancelled" ? "Cancelled" : "Export failed"}
+                {" "}<span className="text-muted">{job.rows.toLocaleString()} rows · {fmtBytes(job.bytes)}{job.capacity ? ` · ${job.capacity.toFixed(1)} RCU` : ""}</span></div>
+              {running && <div className="h-1.5 overflow-hidden rounded-sm bg-border"><div className="h-full w-1/3 animate-pulse bg-accent" /></div>}
+              {job.error && <div className="text-danger">{job.error}</div>}
+            </div>
+          )}
+          {error && <div className="rounded-sm bg-danger/15 p-2 text-danger">{error}</div>}
+          {saved && <div className="rounded-sm bg-ok/15 p-2 text-ok">Saved.</div>}
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border p-2">
+          {running && <button onClick={cancel} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Cancel export</button>}
+          {job?.state === "done" && <button onClick={save} className="flex items-center gap-1 rounded-sm bg-accent px-4 py-1.5 text-white"><Download size={13} />Save file…</button>}
+          {!running && <button onClick={() => { reset(); start(); }} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">{job ? "Export again" : "Start export"}</button>}
+          {!running && <button onClick={onClose} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Close</button>}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,90 @@
+# NoSQL Studio
+
+Desktop workbench for NoSQL databases. DynamoDB first.
+
+```
+npm install
+npm run dev        # Vite + Electron
+npm run typecheck
+```
+
+## Run in Docker (web mode)
+```
+docker compose up --build      # then open http://localhost:3000
+```
+Credentials: set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in your shell or a `.env`
+file and choose "Default AWS credentials", or choose "AWS profile" to use `~/.aws` (mounted read-only).
+SSO profiles work only while their cached login is fresh. The port is bound to localhost because the app has no login.
+
+### Saved connections
+Connections are saved to `connections.json` (Electron: your user-data folder, Docker: the `studio-data` volume).
+Access keys are encrypted: with the OS keychain in the desktop app, and in Docker with the passphrase in
+`STUDIO_SECRET` (AES-256-GCM). Without a passphrase Docker still saves everything except the keys. Keep the
+passphrase stable, since changing it makes previously saved keys unreadable. Profile, default-credential and
+Local connections never store secrets at all. The UI never receives stored keys back.
+
+Try it without AWS: run DynamoDB Local (`docker run -p 8000:8000 amazon/dynamodb-local`), then pick
+"DynamoDB Local" in the connect dialog.
+
+## Architecture
+- AWS code lives only in Electron's main process. The renderer gets three typed functions through
+  `window.studio` (see `packages/shared-types`). Credentials never reach the UI.
+- New engines = implement `DatabaseAdapter` (`packages/database-core`) and register it. The UI doesn't change.
+
+## PartiQL editor
+Toolbar → New PartiQL query (or File → New Query). Monaco editor with highlighting and table-name completion,
+Ctrl+Enter to run, `?` parameters as a JSON array, paging, and local statement history. Read-only connections
+can only run `SELECT`; the server rejects INSERT/UPDATE/DELETE. Note: a SELECT without a partition-key condition
+may scan the full table and consume read capacity. The editor warns when it cannot recognize an equality condition
+on the table's partition key; this is a best-effort warning, not a query validator. Page size is saved locally and
+applies to each request, not the total capacity used; using Load more issues additional requests. PartiQL result
+messages show the capacity units returned by DynamoDB when available. Write statements require confirmation.
+
+Saved queries appear in the Server Browser. Use **Save** in a query tab to name it and optionally assign a folder
+or favorite. Double-click a saved query to open it in a tab; parameter arrays are restored with it. Update saves
+changes back to the same entry, and the trash action deletes it after confirmation. Saved queries are stored in
+`queries.json` (desktop: your user-data folder; Docker: the `studio-data` volume).
+
+## Export and import
+- **Export** (Data tab, or any SELECT in a query tab): JSON, JSON Lines or CSV, all pages, optional max rows, progress
+  and cancel. It streams through a temp file, so big tables don't fill memory. A full export reads every item and uses
+  read capacity. CSV is lossy by nature: nested values become JSON text and null is written as empty.
+  Finished exports are kept in the temp folder for 6 hours (Docker: needs free disk space in the container).
+- **Import** (Data tab, read/write connections only): a JSON array or JSON Lines file. Preview shows the first rows and
+  flags items that are invalid or missing the key, which are skipped. Writes go in batches of 25 with retries for
+  throttled items. Items whose key already exists are overwritten. Upload limit in Docker: `MAX_UPLOAD_MB` (default 512).
+
+## Table and index management
+Off by default. In File → Connections… turn Read-only off, then turn on **Allow schema changes** (it needs read/write,
+so read-only always wins). The toolbar badge then reads "Read / write + schema".
+- **Create table**: the **+** next to Tables. Name, partition/sort key with types, on-demand or provisioned, deletion
+  protection and any number of global secondary indexes. Add access patterns to check whether the planned table keys
+  or indexes directly support each read, and review the live design preview before creating. This is a key-match
+  helper, not a complete workload/capacity advisor. It waits for ACTIVE before opening the table.
+- **Indexes tab**: add or delete a GSI (the type of an attribute the table already uses is locked, so a clash can't be
+  typed by accident). Status shows CREATING and flips to ACTIVE by itself.
+- **Details tab**: edit capacity, TTL and deletion protection. Switching on-demand to provisioned also sets capacity
+  on existing indexes, as DynamoDB requires.
+- **Delete** a table (trash icon in the tree, or the Danger zone) or an index: you must type its exact name, and the
+  server checks it again. Deletion protection on the table still applies.
+Local secondary indexes can only be defined at creation and aren't offered yet.
+
+## Operation log
+Every change made through the app is recorded: item writes and deletes, PartiQL writes, imports (with counts),
+table and index changes, and connects. Open it from the clock icon in the toolbar or View → Operation Log.
+- Filter by kind or failures, search, and click an entry for the details (statement text, key, before/after copies).
+- **Restore**: for a single-item write or delete the app copies the item first, so you can put the previous version back,
+  or undo an item it created, with one click. It only works on a read/write connection to the same connection, and it
+  replaces whatever the item holds now. The restore is logged too.
+- Failed attempts are logged and labelled as failed; attempts blocked by read-only or schema switches are not.
+- Deleting a table records what it looked like (keys, indexes, capacity, rough size). The data can't be restored from it.
+- Stored as `operations.jsonl` (desktop: your user-data folder; Docker: the `studio-data` volume), readable only by
+  you, newest 4,000 entries kept. It never contains credentials, but it does contain item contents (needed for
+  restore), so treat it like the data itself. "Clear log…" empties it, and leaves one entry saying so.
+
+## Status
+- Done: shell, secure IPC, themes, saved connections (encrypted keys), table explorer, item explorer
+  (scan/query, paging, grid/JSON, add/edit/delete), PartiQL editor, saved queries with folders and favorites,
+  export and import, table and index management with access-pattern design preview, operation log with restore.
+- Next: a read-only Streams and triggers panel,
+  tests wired into npm scripts, and Electron Forge packaging.

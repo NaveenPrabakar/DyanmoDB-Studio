@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/dist-electron
+**/dist-server
+.git
+*.zip
+.env
+.env.*
+!.env.example
+/data/
+connections.json
+operations.jsonl
+queries.json
