@@ -248,7 +248,7 @@ async function* readBsonDocuments(file: string): AsyncGenerator<Item> {
 
 async function* readSqlStatements(file: string): AsyncGenerator<string> {
   const lines = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
-  for await (const line of lines) if (line.trim()) yield line;
+  for await (const line of lines) if (line.trim()) yield `${line}\n`;
 }
 
 async function* readImportRecords(up: Upload, format: ImportPreview["format"]): AsyncGenerator<unknown> {
