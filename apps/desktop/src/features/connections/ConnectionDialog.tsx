@@ -69,7 +69,18 @@ function parsePortableConnections(value: unknown): PortableConnections {
       if (tunnel.identityFile !== undefined && typeof tunnel.identityFile !== "string") throw new Error(`Connection ${index + 1} has an invalid SSH identity file path.`);
       if (tunnel.tls !== undefined && typeof tunnel.tls !== "boolean") throw new Error(`Connection ${index + 1} has invalid SSH tunnel TLS settings.`);
       if (tunnel.tlsServerName !== undefined && typeof tunnel.tlsServerName !== "string") throw new Error(`Connection ${index + 1} has an invalid TLS server name.`);
-      ssh = portableSsh(tunnel as SavedSshTunnel);
+      ssh = {
+        host: tunnel.host,
+        port: tunnel.port,
+        username: tunnel.username,
+        targetHost: tunnel.targetHost,
+        targetPort: tunnel.targetPort,
+        hostFingerprint: tunnel.hostFingerprint,
+        auth: tunnel.auth,
+        ...(typeof tunnel.identityFile === "string" ? { identityFile: tunnel.identityFile } : {}),
+        ...(typeof tunnel.tls === "boolean" ? { tls: tunnel.tls } : {}),
+        ...(typeof tunnel.tlsServerName === "string" ? { tlsServerName: tunnel.tlsServerName } : {}),
+      };
     }
     return {
       name: c.name.trim(), engine: "dynamodb", region: c.region, auth, environment,

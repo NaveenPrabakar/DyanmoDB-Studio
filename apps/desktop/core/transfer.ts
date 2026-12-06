@@ -228,7 +228,7 @@ async function detectFormat(up: Upload): Promise<ImportPreview["format"]> {
 }
 
 async function* readBsonDocuments(file: string): AsyncGenerator<Item> {
-  let pending = Buffer.alloc(0);
+  let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   for await (const chunk of fs.createReadStream(file)) {
     pending = pending.length ? Buffer.concat([pending, chunk as Buffer]) : chunk as Buffer;
     let offset = 0;
