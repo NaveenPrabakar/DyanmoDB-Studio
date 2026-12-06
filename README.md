@@ -15,6 +15,9 @@ docker compose up --build      # then open http://localhost:3000
 Credentials: set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in your shell or a `.env`
 file and choose "Default AWS credentials", or choose "AWS profile" to use `~/.aws` (mounted read-only).
 SSO profiles work only while their cached login is fresh. The port is bound to localhost because the app has no login.
+To use DyanoPilot in Docker, set `OPENAI_API_KEY` and/or `GEMINI_API_KEY` in your Windows environment or a `.env`
+file; Compose passes them into the running server without baking them into the image. The server keeps both keys
+out of the browser.
 
 ### Saved connections
 Connections are saved to `connections.json` (Electron: your user-data folder, Docker: the `studio-data` volume).
@@ -59,10 +62,14 @@ changes back to the same entry, and the trash action deletes it after confirmati
 `queries.json` (desktop: your user-data folder; Docker: the `studio-data` volume).
 
 ### DyanoPilot
-Open **DyanoPilot** from a PartiQL query tab to ask OpenAI for DynamoDB help or query suggestions. Enter your OpenAI
-API key and model (defaults to `gpt-4o-mini`). The key is kept in memory only and is not saved; your prompts,
-current editor query, connection name/region, and table names are sent to OpenAI. Review generated PartiQL before
-applying it to the editor; DyanoPilot never executes a query.
+Open **DyanoPilot** from a PartiQL query tab to ask OpenAI or Gemini for DynamoDB help or query suggestions. Choose
+the provider and model (`gpt-4o-mini` for OpenAI or `gemini-2.5-flash` for Gemini by default). Docker uses
+`OPENAI_API_KEY` and/or `GEMINI_API_KEY` configured for its server; when running the desktop app, enter an OpenAI
+key in the UI. An entered key is kept in memory only and is not saved. Each request refreshes and sends table metadata (declared
+key attributes, indexes, and billing details) along with your prompts, current editor query, connection name/region,
+and table names to the selected provider. DynamoDB is schemaless, so this metadata does not enumerate every
+attribute present in stored items. Review generated PartiQL before applying it to the editor; DyanoPilot never
+executes a query.
 
 ## Export and import
 - **Export** (Data tab, or any SELECT in a query tab): JSON, JSON Lines, CSV, BSON, or DynamoDB PartiQL INSERT script,

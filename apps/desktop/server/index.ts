@@ -16,6 +16,81 @@ startSweeper();
 const app = express();
 app.use(express.json({ limit: "5mb" }));
 
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+const isChatMessage = (message: unknown): message is ChatMessage => {
+  if (!message || typeof message !== "object") return false;
+  const candidate = message as { role?: unknown; content?: unknown };
+  return (candidate.role === "system" || candidate.role === "user" || candidate.role === "assistant") &&
+    typeof candidate.content === "string";
+};
+app.get("/api/ai/config", (_req, res) => res.json({
+  openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+  gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+}));
+app.post("/api/ai/chat", async (req, res) => {
+  const { provider, model, messages } = req.body ?? {};
+  if ((provider !== "openai" && provider !== "gemini") || typeof model !== "string" ||
+      !model.trim() || !Array.isArray(messages) || !messages.every(isChatMessage)) {
+    res.status(400).json({ error: { message: "A provider, model, and valid chat messages are required." } });
+    return;
+  }
+  if (!messages.some((message) => message.role === "user")) {
+    res.status(400).json({ error: { message: "At least one user message is required." } });
+    return;
+  }
+  const apiKey = provider === "openai" ? process.env.OPENAI_API_KEY?.trim() : process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(503).json({ error: { message: `${provider === "openai" ? "OpenAI" : "Gemini"} API key is not configured on the server.` } });
+    return;
+  }
+  try {
+    if (provider === "openai") {
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model: model.trim(), messages }),
+      });
+      const data: unknown = await response.json();
+      res.status(response.status).json(data);
+      return;
+    }
+
+    const systemInstruction = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n\n");
+    const contents = messages
+      .filter((message) => message.role !== "system")
+      .map((message) => ({
+        role: message.role === "assistant" ? "model" : "user",
+        parts: [{ text: message.content }],
+      }));
+    while (contents[0]?.role === "model") contents.shift();
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.trim())}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
+        contents,
+      }),
+    });
+    const data = await response.json() as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      res.status(response.status).json({ error: { message: data.error?.message ?? `Gemini request failed (HTTP ${response.status}).` } });
+      return;
+    }
+    const answer = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("");
+    if (!answer?.trim()) {
+      res.status(502).json({ error: { message: "Gemini returned no answer." } });
+      return;
+    }
+    res.json({ choices: [{ message: { content: answer } }] });
+  } catch (error) {
+    const providerName = provider === "openai" ? "OpenAI" : "Gemini";
+    res.status(502).json({ error: { message: error instanceof Error ? error.message : `${providerName} request failed.` } });
+  }
+});
+
 app.post("/api/connection/open", async (req, res) => res.json(await studioService.openConnection(req.body)));
 app.post("/api/connection/close", async (_req, res) => res.json(await studioService.closeConnection()));
 app.post("/api/table/describe", async (req, res) => res.json(await studioService.describeTable(req.body?.name)));
