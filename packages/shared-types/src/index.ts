@@ -1,5 +1,20 @@
 export type Engine = "dynamodb";
 export type AuthMethod = "profile" | "keys" | "local" | "default";
+export type Environment = "development" | "staging" | "production";
+
+export interface SshTunnelConfig {
+  host: string;
+  port: number;
+  username: string;
+  targetHost: string;
+  targetPort: number;
+  hostFingerprint: string;
+  auth: "agent" | "identityFile";
+  identityFile?: string;
+  tls?: boolean;
+  tlsServerName?: string;
+}
+export type SavedSshTunnel = SshTunnelConfig;
 
 export interface ConnectionConfig {
   id: string;
@@ -12,12 +27,16 @@ export interface ConnectionConfig {
   secretAccessKey?: string;
   sessionToken?: string;
   endpoint?: string; // e.g. http://localhost:8000 for DynamoDB Local
+  environment?: Environment;
+  tlsCaCertificate?: string;
+  ssh?: SshTunnelConfig;
+  allowProductionWrites?: boolean; // session-only; never stored with a saved connection
   readOnly?: boolean; // defaults to true: writes are blocked server-side
   allowSchemaChanges?: boolean; // defaults to false; only honoured when readOnly is off
 }
 
 /** What the renderer is allowed to see about a connection (no secrets). */
-export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "readOnly" | "allowSchemaChanges">;
+export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "environment" | "readOnly" | "allowSchemaChanges"> & { ssh?: SavedSshTunnel };
 
 export type KeyType = "S" | "N" | "B";
 export interface KeyDef { name: string; type: KeyType }
@@ -52,9 +71,16 @@ export interface TableDetails {
 /** A stored connection as the UI sees it. Secrets never leave the main process / server. */
 export interface SavedConnection {
   id: string; name: string; engine: Engine; region: string; auth: AuthMethod;
-  profile?: string; endpoint?: string; readOnly: boolean; allowSchemaChanges: boolean; hasSecret: boolean;
+  profile?: string; endpoint?: string; environment: Environment; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  readOnly: boolean; allowSchemaChanges: boolean; hasSecret: boolean; hasAccessKeySecret: boolean;
 }
 export interface SavedConnections { connections: SavedConnection[]; canStoreSecrets: boolean }
+export interface PortableConnection {
+  name: string; engine: Engine; region: string; auth: AuthMethod; environment: Environment;
+  profile?: string; endpoint?: string; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  readOnly: boolean; allowSchemaChanges: boolean;
+}
+export interface PortableConnections { version: 1; connections: PortableConnection[] }
 
 export interface SavedQuery {
   id: string;
@@ -95,7 +121,7 @@ export interface ItemsPage { items: Item[]; lastKey: Item | null; count: number;
 export interface StatementRequest { statement: string; parameters?: unknown[]; limit?: number; nextToken?: string }
 export interface StatementResult { items: Item[]; nextToken: string | null; ms: number; consumedCapacity?: number }
 
-export type ExportFormat = "json" | "jsonl" | "csv";
+export type ExportFormat = "json" | "jsonl" | "csv" | "bson" | "sql";
 export type ExportSource =
   | { kind: "query"; request: Omit<ItemsRequest, "limit" | "startKey"> }
   | { kind: "statement"; statement: string; parameters?: unknown[] };
@@ -108,7 +134,7 @@ export interface JobStatus {
   note?: string; error?: string; fileName?: string; startedAt: number; endedAt?: number;
 }
 export interface UploadInfo { uploadId: string; name: string; size: number }
-export interface ImportPreview { format: "json" | "jsonl"; sample: Item[]; checked: number; invalid: number; problems: string[]; truncated: boolean }
+export interface ImportPreview { format: "json" | "jsonl" | "bson" | "sql"; sample: Item[]; checked: number; invalid: number; problems: string[]; truncated: boolean }
 
 export type OpKind =
   | "connection.open" | "connection.close" | "log.clear"
@@ -150,6 +176,7 @@ export const IPC = {
   startImport: "import:start",
   listConnections: "conn:list",
   saveConnection: "conn:save",
+  duplicateConnection: "conn:duplicate",
   deleteConnection: "conn:delete",
   listQueries: "queries:list",
   saveQuery: "queries:save",
@@ -181,6 +208,7 @@ export interface StudioApi {
   startImport(uploadId: string, table: string): Promise<Result<{ jobId: string }>>;
   listConnections(): Promise<Result<SavedConnections>>;
   saveConnection(config: ConnectionConfig): Promise<Result<SavedConnections>>;
+  duplicateConnection(id: string, newId: string, name: string): Promise<Result<SavedConnections>>;
   deleteConnection(id: string): Promise<Result<SavedConnections>>;
   listQueries(): Promise<Result<SavedQueries>>;
   saveQuery(input: SaveQueryInput): Promise<Result<SavedQueries>>;

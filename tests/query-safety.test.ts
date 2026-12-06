@@ -1,4 +1,4 @@
-import { hasPartitionKeyEquality, statementTable } from "../apps/desktop/src/features/query/safety";
+import { explainSelect, hasPartitionKeyEquality, statementTable } from "../apps/desktop/src/features/query/safety";
 
 let pass = 0, fail = 0;
 const ok = (name: string, condition: boolean) => {
@@ -16,6 +16,12 @@ ok("recognizes a qualified partition-key equality", hasPartitionKeyEquality("SEL
 ok("ignores a key-like equality inside a string", !hasPartitionKeyEquality("SELECT * FROM Orders WHERE note = 'customerId = ?'", "customerId"));
 ok("does not treat an OR condition as a constrained read", !hasPartitionKeyEquality("SELECT * FROM Orders WHERE customerId = ? OR status = ?", "customerId"));
 ok("does not treat a sort-key-only condition as a partition-key condition", !hasPartitionKeyEquality("SELECT * FROM Orders WHERE createdAt = ?", "customerId"));
+const hint = explainSelect("SELECT * FROM Orders WHERE tenantId = ?", "Orders", [
+  { source: "table partition key", partitionKey: "customerId" },
+  { source: "GSI by tenant", partitionKey: "tenantId" },
+]);
+ok("best-effort explain identifies a likely keyed access path", hint.accessPath === "GSI by tenant" && !hint.likelyScan);
+ok("best-effort explain labels unrecognized predicates as a likely scan", explainSelect("SELECT * FROM Orders", "Orders", [{ source: "table", partitionKey: "customerId" }]).likelyScan);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

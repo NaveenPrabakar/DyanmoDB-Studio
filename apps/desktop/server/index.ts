@@ -59,6 +59,7 @@ app.get("/api/export/:id/download", (req, res) => {
 });
 app.post("/api/connections/list", async (_req, res) => res.json(await studioService.listConnections()));
 app.post("/api/connections/save", async (req, res) => res.json(await studioService.saveConnection(req.body)));
+app.post("/api/connections/duplicate", async (req, res) => res.json(await studioService.duplicateConnection(req.body?.id, req.body?.newId, req.body?.name)));
 app.post("/api/connections/delete", async (req, res) => res.json(await studioService.deleteConnection(req.body?.id)));
 app.post("/api/queries/list", async (_req, res) => res.json(await studioService.listQueries()));
 app.post("/api/queries/save", async (req, res) => res.json(await studioService.saveQuery(req.body)));

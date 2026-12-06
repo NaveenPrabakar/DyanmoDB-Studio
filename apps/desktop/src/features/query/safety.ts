@@ -21,3 +21,21 @@ export function hasPartitionKeyEquality(statement: string, partitionKey: string)
   const condition = new RegExp(`(?:\\b[A-Za-z_][\\w$]*\\s*\\.\\s*)?(?:${identifier})\\s*=\\s*(?:\\?|:[A-Za-z_][\\w$]*|'(?:''|[^'])*'|[-+]?\\d+(?:\\.\\d+)?|true|false|null)`);
   return condition.test(where);
 }
+
+export interface AccessPathCandidate { source: string; partitionKey: string }
+export interface QueryPlanHint {
+  table: string;
+  accessPath: string | null;
+  partitionKey: string | null;
+  likelyScan: boolean;
+}
+
+export function explainSelect(statement: string, table: string, candidates: AccessPathCandidate[]): QueryPlanHint {
+  const match = candidates.find((candidate) => hasPartitionKeyEquality(statement, candidate.partitionKey));
+  return {
+    table,
+    accessPath: match?.source ?? null,
+    partitionKey: match?.partitionKey ?? null,
+    likelyScan: !match,
+  };
+}

@@ -22,21 +22,34 @@ Access keys are encrypted: with the OS keychain in the desktop app, and in Docke
 `STUDIO_SECRET` (AES-256-GCM). Without a passphrase Docker still saves everything except the keys. Keep the
 passphrase stable, since changing it makes previously saved keys unreadable. Profile, default-credential and
 Local connections never store secrets at all. The UI never receives stored keys back.
+In File → Connections, use **Duplicate** to copy a saved profile (including its encrypted credentials), or
+**Import**/**Export** to move connection settings as versioned JSON. Portable files never include access keys or
+session tokens; imported access-key connections need their credentials entered again. Imports add new connections
+and suffix colliding names rather than replacing existing entries.
+Connections can be tagged Development, Staging, or Production. Production is read-only unless you explicitly
+unlock writes for that session; the unlock is neither saved nor exported. HTTPS endpoints always verify their
+certificates; an optional PEM CA replaces the system CA set for that connection. SSH tunnels run in the app host
+(desktop or Docker server), pin the SSH host's SHA-256 fingerprint, and authenticate through OpenSSH using the
+system agent or an identity-file path. Install OpenSSH client tools on desktop systems; Docker includes them. In
+Docker, mount an identity file read-only and use its container path, or explicitly forward an SSH agent socket.
 
 Try it without AWS: run DynamoDB Local (`docker run -p 8000:8000 amazon/dynamodb-local`), then pick
 "DynamoDB Local" in the connect dialog.
 
 ## Architecture
-- AWS code lives only in Electron's main process. The renderer gets three typed functions through
-  `window.studio` (see `packages/shared-types`). Credentials never reach the UI.
+- AWS code runs in the privileged backend (Electron main process or Docker server). The UI uses a typed API through
+  Electron's preload bridge or the web server; saved credentials are never read back into the UI.
 - New engines = implement `DatabaseAdapter` (`packages/database-core`) and register it. The UI doesn't change.
 
 ## PartiQL editor
 Toolbar → New PartiQL query (or File → New Query). Monaco editor with highlighting and table-name completion,
-Ctrl+Enter to run, `?` parameters as a JSON array, paging, and local statement history. Read-only connections
-can only run `SELECT`; the server rejects INSERT/UPDATE/DELETE. Note: a SELECT without a partition-key condition
+Ctrl+Enter to run, `?` parameters as a JSON array, paging, and local statement history. **Explain (estimate)**
+checks table/index partition-key equality and predicts a likely keyed access or scan; it is a local heuristic, not
+a DynamoDB execution plan, and does not run the query. Results can be viewed as a table, JSON, expandable tree, or
+per-document tabs. Read-only connections can only run `SELECT`; the server rejects INSERT/UPDATE/DELETE. Note: a SELECT without a partition-key condition
 may scan the full table and consume read capacity. The editor warns when it cannot recognize an equality condition
-on the table's partition key; this is a best-effort warning, not a query validator. Page size is saved locally and
+on the table's partition key; this is a best-effort warning, not a query validator. History entries restore both
+statements and their parameter arrays. Page size is saved locally and
 applies to each request, not the total capacity used; using Load more issues additional requests. PartiQL result
 messages show the capacity units returned by DynamoDB when available. Write statements require confirmation.
 
@@ -45,14 +58,25 @@ or favorite. Double-click a saved query to open it in a tab; parameter arrays ar
 changes back to the same entry, and the trash action deletes it after confirmation. Saved queries are stored in
 `queries.json` (desktop: your user-data folder; Docker: the `studio-data` volume).
 
+### DyanoPilot
+Open **DyanoPilot** from a PartiQL query tab to ask OpenAI for DynamoDB help or query suggestions. Enter your OpenAI
+API key and model (defaults to `gpt-4o-mini`). The key is kept in memory only and is not saved; your prompts,
+current editor query, connection name/region, and table names are sent to OpenAI. Review generated PartiQL before
+applying it to the editor; DyanoPilot never executes a query.
+
 ## Export and import
-- **Export** (Data tab, or any SELECT in a query tab): JSON, JSON Lines or CSV, all pages, optional max rows, progress
+- **Export** (Data tab, or any SELECT in a query tab): JSON, JSON Lines, CSV, BSON, or DynamoDB PartiQL INSERT script,
+  all pages, optional max rows, progress
   and cancel. It streams through a temp file, so big tables don't fill memory. A full export reads every item and uses
-  read capacity. CSV is lossy by nature: nested values become JSON text and null is written as empty.
+  read capacity. CSV is lossy by nature: nested values become JSON text and null is written as empty. BSON is a
+  concatenated-document stream; DynamoDB binary attributes map to BSON binary and sets retain the Studio `$set` tag.
+  PartiQL SQL cannot represent binary attributes or empty sets, so those exports fail with a format-specific error.
   Finished exports are kept in the temp folder for 6 hours (Docker: needs free disk space in the container).
-- **Import** (Data tab, read/write connections only): a JSON array or JSON Lines file. Preview shows the first rows and
-  flags items that are invalid or missing the key, which are skipped. Writes go in batches of 25 with retries for
-  throttled items. Items whose key already exists are overwritten. Upload limit in Docker: `MAX_UPLOAD_MB` (default 512).
+- **Import** (Data tab, read/write connections only): JSON array, JSON Lines, BSON, or one PartiQL `INSERT INTO … VALUE`
+  statement per line. Preview checks records and keys; invalid records are skipped. JSON/BSON writes use batches of 25
+  with retries for throttled items and overwrite matching keys. PartiQL imports are restricted to INSERT statements
+  targeting the selected table; duplicate keys fail per DynamoDB INSERT semantics. Upload limit in Docker:
+  `MAX_UPLOAD_MB` (default 512).
 
 ## Table and index management
 Off by default. In File → Connections… turn Read-only off, then turn on **Allow schema changes** (it needs read/write,
@@ -83,8 +107,9 @@ table and index changes, and connects. Open it from the clock icon in the toolba
   restore), so treat it like the data itself. "Clear log…" empties it, and leaves one entry saying so.
 
 ## Status
-- Done: shell, secure IPC, themes, saved connections (encrypted keys), table explorer, item explorer
-  (scan/query, paging, grid/JSON, add/edit/delete), PartiQL editor, saved queries with folders and favorites,
-  export and import, table and index management with access-pattern design preview, operation log with restore.
-- Next: a read-only Streams and triggers panel,
-  tests wired into npm scripts, and Electron Forge packaging.
+- Done: shell, secure IPC, themes, saved connection profiles (encrypted keys, duplicate/import/export, environment
+  safeguards, verified TLS and SSH tunnels), table explorer, item explorer (scan/query, paging, table/JSON/tree/document
+  views, add/edit/delete), PartiQL editor (completion, history, variables, saved/favorite queries and local access-path
+  estimates), JSON/CSV/BSON/PartiQL export and import, table and index management with access-pattern design preview,
+  operation log with restore.
+- Next: a read-only Streams and triggers panel and Electron Forge packaging.

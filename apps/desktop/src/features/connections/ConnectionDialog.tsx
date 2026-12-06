@@ -1,22 +1,96 @@
-import { useEffect, useState } from "react";
-import { Server, Plus, Trash2, Lock, Unlock } from "lucide-react";
-import type { AuthMethod, ConnectionConfig, SavedConnection } from "@nosql-studio/shared-types";
+import { useEffect, useRef, useState } from "react";
+import { Server, Plus, Trash2, Lock, Unlock, Copy, Download, Upload } from "lucide-react";
+import type { AuthMethod, ConnectionConfig, Environment, PortableConnection, PortableConnections, SavedConnection, SavedSshTunnel } from "@nosql-studio/shared-types";
 import { useApp } from "../../stores/app";
 
 const REGIONS = ["us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1", "ap-northeast-1"];
 const AUTH_LABEL: Record<AuthMethod, string> = { default: "Default AWS credentials", profile: "AWS profile", keys: "Access keys", local: "DynamoDB Local" };
 
-const blank = () => ({ id: crypto.randomUUID() as string, name: "AWS Development", region: "us-east-1", auth: "default" as AuthMethod, profile: "default", accessKeyId: "", secretAccessKey: "", sessionToken: "", endpoint: "", readOnly: true, allowSchemaChanges: false });
+const blank = () => ({
+  id: crypto.randomUUID() as string, name: "AWS Development", region: "us-east-1", auth: "default" as AuthMethod,
+  profile: "default", accessKeyId: "", secretAccessKey: "", sessionToken: "", endpoint: "",
+  environment: "development" as Environment, tlsCaCertificate: "", allowProductionWrites: false,
+  sshEnabled: false, sshHost: "", sshPort: 22, sshUsername: "", sshTargetHost: "127.0.0.1",
+  sshTargetPort: 8000, sshHostFingerprint: "", sshAuth: "agent" as "agent" | "identityFile",
+  sshIdentityFile: "", sshTls: false, sshTlsServerName: "",
+  readOnly: true, allowSchemaChanges: false,
+});
 type Form = ReturnType<typeof blank>;
-const fromSaved = (c: SavedConnection): Form => ({ ...blank(), id: c.id, name: c.name, region: c.region, auth: c.auth, profile: c.profile ?? "default", endpoint: c.endpoint ?? "", readOnly: c.readOnly, allowSchemaChanges: c.allowSchemaChanges });
+const fromSaved = (c: SavedConnection): Form => ({
+  ...blank(), id: c.id, name: c.name, region: c.region, auth: c.auth, profile: c.profile ?? "default",
+  endpoint: c.endpoint ?? "", environment: c.environment, tlsCaCertificate: c.tlsCaCertificate ?? "",
+  sshEnabled: !!c.ssh, sshHost: c.ssh?.host ?? "", sshPort: c.ssh?.port ?? 22,
+  sshUsername: c.ssh?.username ?? "", sshTargetHost: c.ssh?.targetHost ?? "127.0.0.1",
+  sshTargetPort: c.ssh?.targetPort ?? 8000, sshHostFingerprint: c.ssh?.hostFingerprint ?? "",
+  sshAuth: c.ssh?.auth ?? "agent", sshIdentityFile: c.ssh?.identityFile ?? "", sshTls: c.ssh?.tls ?? false,
+  sshTlsServerName: c.ssh?.tlsServerName ?? "", readOnly: c.readOnly,
+  allowSchemaChanges: c.allowSchemaChanges,
+});
+const configFromSaved = (c: SavedConnection): ConnectionConfig => ({
+  id: c.id, name: c.name, engine: c.engine, region: c.region, auth: c.auth,
+  profile: c.profile, endpoint: c.endpoint, environment: c.environment, tlsCaCertificate: c.tlsCaCertificate,
+  ssh: c.ssh, readOnly: c.readOnly, allowSchemaChanges: c.allowSchemaChanges,
+});
+
+const portableSsh = (ssh: SavedSshTunnel): SavedSshTunnel => ({
+  host: ssh.host, port: ssh.port, username: ssh.username, targetHost: ssh.targetHost,
+  targetPort: ssh.targetPort, hostFingerprint: ssh.hostFingerprint, auth: ssh.auth, identityFile: ssh.identityFile,
+  tls: ssh.tls, tlsServerName: ssh.tlsServerName,
+});
+
+function parsePortableConnections(value: unknown): PortableConnections {
+  if (!value || typeof value !== "object") throw new Error("The file must contain a NoSQL Studio connections export.");
+  const document = value as Record<string, unknown>;
+  if (document.version !== 1 || !Array.isArray(document.connections)) throw new Error("Unsupported connections file format or version.");
+  const connections = document.connections.map((value, index): PortableConnection => {
+    if (!value || typeof value !== "object") throw new Error(`Connection ${index + 1} is invalid.`);
+    const c = value as Record<string, unknown>;
+    if (typeof c.name !== "string" || !c.name.trim() || c.engine !== "dynamodb" || typeof c.region !== "string" || !c.region.trim()) {
+      throw new Error(`Connection ${index + 1} needs a name, DynamoDB engine, and region.`);
+    }
+    const auth = c.auth;
+    if (auth !== "default" && auth !== "profile" && auth !== "keys" && auth !== "local") throw new Error(`Connection ${index + 1} has an unsupported authentication method.`);
+    if (typeof c.readOnly !== "boolean" || typeof c.allowSchemaChanges !== "boolean") throw new Error(`Connection ${index + 1} has invalid access settings.`);
+    if (c.profile !== undefined && typeof c.profile !== "string") throw new Error(`Connection ${index + 1} has an invalid profile.`);
+    if (c.endpoint !== undefined && typeof c.endpoint !== "string") throw new Error(`Connection ${index + 1} has an invalid endpoint.`);
+    const environment = c.environment ?? "development";
+    if (environment !== "development" && environment !== "staging" && environment !== "production") throw new Error(`Connection ${index + 1} has an invalid environment.`);
+    if (c.tlsCaCertificate !== undefined && typeof c.tlsCaCertificate !== "string") throw new Error(`Connection ${index + 1} has an invalid TLS certificate.`);
+    let ssh: SavedSshTunnel | undefined;
+    if (c.ssh !== undefined) {
+      if (!c.ssh || typeof c.ssh !== "object") throw new Error(`Connection ${index + 1} has an invalid SSH tunnel.`);
+      const tunnel = c.ssh as Record<string, unknown>;
+      if (
+        typeof tunnel.host !== "string" || typeof tunnel.port !== "number" ||
+        typeof tunnel.username !== "string" || typeof tunnel.targetHost !== "string" ||
+        typeof tunnel.targetPort !== "number" || typeof tunnel.hostFingerprint !== "string" ||
+        (tunnel.auth !== "agent" && tunnel.auth !== "identityFile")
+      ) throw new Error(`Connection ${index + 1} has incomplete SSH tunnel settings.`);
+      if (tunnel.identityFile !== undefined && typeof tunnel.identityFile !== "string") throw new Error(`Connection ${index + 1} has an invalid SSH identity file path.`);
+      if (tunnel.tls !== undefined && typeof tunnel.tls !== "boolean") throw new Error(`Connection ${index + 1} has invalid SSH tunnel TLS settings.`);
+      if (tunnel.tlsServerName !== undefined && typeof tunnel.tlsServerName !== "string") throw new Error(`Connection ${index + 1} has an invalid TLS server name.`);
+      ssh = portableSsh(tunnel as SavedSshTunnel);
+    }
+    return {
+      name: c.name.trim(), engine: "dynamodb", region: c.region, auth, environment,
+      ...(typeof c.profile === "string" ? { profile: c.profile } : {}),
+      ...(typeof c.endpoint === "string" ? { endpoint: c.endpoint } : {}),
+      ...(typeof c.tlsCaCertificate === "string" ? { tlsCaCertificate: c.tlsCaCertificate } : {}),
+      ...(ssh ? { ssh } : {}),
+      readOnly: c.readOnly, allowSchemaChanges: c.allowSchemaChanges,
+    };
+  });
+  return { version: 1, connections };
+}
 
 export function ConnectionDialog() {
-  const { connect, saveConn, removeSaved, setShowConnect, connection, saved, canStoreSecrets } = useApp();
+  const { connect, saveConn, duplicateConn, removeSaved, setShowConnect, connection, saved, canStoreSecrets } = useApp();
   const [f, setF] = useState<Form>(blank);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
   const existing = saved.find((c) => c.id === f.id);
 
   // Open the first saved connection once the list arrives.
@@ -25,7 +99,19 @@ export function ConnectionDialog() {
 
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const pick = (c: SavedConnection) => { setF(fromSaved(c)); setError(null); setNotice(null); setPicked(true); };
-  const toConfig = (): ConnectionConfig => ({ engine: "dynamodb", ...f });
+  const toConfig = (): ConnectionConfig => ({
+    id: f.id, name: f.name, engine: "dynamodb", region: f.region, auth: f.auth,
+    profile: f.profile, accessKeyId: f.accessKeyId, secretAccessKey: f.secretAccessKey,
+    sessionToken: f.sessionToken, endpoint: f.sshEnabled ? undefined : f.endpoint, environment: f.environment,
+    tlsCaCertificate: f.tlsCaCertificate || undefined, allowProductionWrites: f.allowProductionWrites,
+    ssh: f.sshEnabled ? {
+      host: f.sshHost, port: f.sshPort, username: f.sshUsername,
+      targetHost: f.sshTargetHost, targetPort: f.sshTargetPort, hostFingerprint: f.sshHostFingerprint,
+      auth: f.sshAuth, identityFile: f.sshAuth === "identityFile" ? f.sshIdentityFile || undefined : undefined,
+      tls: f.sshTls, tlsServerName: f.sshTlsServerName || undefined,
+    } : undefined,
+    readOnly: f.readOnly, allowSchemaChanges: f.allowSchemaChanges,
+  });
 
   const doConnect = async (form?: ConnectionConfig) => {
     setBusy(true); setError(null); setNotice(null);
@@ -44,24 +130,84 @@ export function ConnectionDialog() {
     await removeSaved(existing.id);
     setF(blank());
   };
+  const doDuplicate = async () => {
+    if (!existing) return;
+    setBusy(true); setError(null); setNotice(null);
+    const names = new Set(saved.map((c) => c.name.toLocaleLowerCase()));
+    const base = `${existing.name} copy`;
+    let name = base, suffix = 2;
+    while (names.has(name.toLocaleLowerCase())) name = `${base} ${suffix++}`;
+    const id = crypto.randomUUID();
+    const err = await duplicateConn(existing.id, id, name);
+    setBusy(false);
+    if (err) { setError(err); return; }
+    setF({ ...fromSaved(existing), id, name });
+    setPicked(true);
+    setNotice("Connection duplicated. Stored credentials were kept encrypted.");
+  };
+  const doExport = () => {
+    const connections: PortableConnection[] = saved.map(({ name, engine, region, auth, profile, endpoint, environment, tlsCaCertificate, ssh, readOnly, allowSchemaChanges }) => ({
+      name, engine, region, auth, environment, ...(profile ? { profile } : {}), ...(endpoint ? { endpoint } : {}),
+      ...(tlsCaCertificate ? { tlsCaCertificate } : {}), ...(ssh ? { ssh: portableSsh(ssh) } : {}),
+      readOnly, allowSchemaChanges,
+    }));
+    const blob = new Blob([JSON.stringify({ version: 1, connections }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nosql-studio-connections.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    setNotice("Connections exported. Access keys and session tokens are not included.");
+    setError(null);
+  };
+  const doImport = async (file: File) => {
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const imported = parsePortableConnections(JSON.parse(await file.text()));
+      const names = new Set(saved.map((c) => c.name.toLocaleLowerCase()));
+      let added = 0;
+      for (const c of imported.connections) {
+        const base = c.name;
+        let name = base, suffix = 2;
+        while (names.has(name.toLocaleLowerCase())) name = `${base} (imported ${suffix++})`;
+        names.add(name.toLocaleLowerCase());
+        const err = await saveConn({ ...c, id: crypto.randomUUID(), name });
+        if (err) {
+          setError(`Imported ${added} of ${imported.connections.length} connections. ${err}`);
+          return;
+        }
+        added++;
+      }
+      const needsKeys = imported.connections.some((c) => c.auth === "keys");
+      setNotice(`Imported ${added} connection${added === 1 ? "" : "s"}${needsKeys ? ". Access-key credentials are not in the file; enter them before connecting." : "."}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      if (importInput.current) importInput.current.value = "";
+    }
+  };
 
-  const keysNeeded = f.auth === "keys" && !existing?.hasSecret;
+  const keysNeeded = f.auth === "keys" && !(existing?.hasAccessKeySecret && canStoreSecrets);
 
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-black/50">
-      <div className="flex h-[520px] w-[780px] flex-col border border-border bg-panel shadow-xl">
+      <div className="flex h-[88vh] max-h-[760px] w-[860px] max-w-[96vw] flex-col border border-border bg-panel shadow-xl">
         <div className="border-b border-border bg-raised px-3 py-1.5 font-medium">Connections</div>
         <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
           <div className="flex min-h-0 flex-col border-r border-border">
             <div className="min-h-0 flex-1 overflow-auto py-1">
               {saved.length === 0 && <div className="px-3 py-2 text-muted">No saved connections yet.</div>}
               {saved.map((c) => (
-                <div key={c.id} onClick={() => pick(c)} onDoubleClick={() => doConnect({ engine: "dynamodb", ...fromSaved(c) })}
+                <div key={c.id} onClick={() => pick(c)} onDoubleClick={() => doConnect(configFromSaved(c))}
                   className={`flex cursor-default items-center gap-2 px-2 py-1.5 ${c.id === f.id ? "bg-accent/25" : "hover:bg-border/40"}`}>
                   <Server size={15} className="shrink-0 text-ok" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate">{c.name}</div>
-                    <div className="truncate text-[11px] text-muted">{c.region} · {AUTH_LABEL[c.auth]}</div>
+                    <div className="truncate text-[11px] text-muted">{c.environment} · {c.region} · {AUTH_LABEL[c.auth]}</div>
                   </div>
                   {c.readOnly ? <Lock size={12} className="text-ok" /> : <Unlock size={12} className={c.allowSchemaChanges ? "text-danger" : "text-amber-500"} />}
                 </div>
@@ -69,7 +215,13 @@ export function ConnectionDialog() {
             </div>
             <div className="flex gap-1 border-t border-border p-1.5">
               <button onClick={() => { setF(blank()); setError(null); setNotice(null); setPicked(true); }} className="flex flex-1 items-center justify-center gap-1 rounded-sm border border-border bg-raised py-1 hover:bg-border/60"><Plus size={13} />New</button>
-              <button onClick={doDelete} disabled={!existing} className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60"><Trash2 size={13} />Delete</button>
+              <button onClick={doDuplicate} disabled={!existing || busy} title="Duplicate connection" aria-label="Duplicate connection" className="rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60 disabled:opacity-50"><Copy size={13} /></button>
+              <button onClick={doDelete} disabled={!existing || busy} title="Delete connection" aria-label="Delete connection" className="rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60 disabled:opacity-50"><Trash2 size={13} /></button>
+            </div>
+            <div className="flex gap-1 border-t border-border p-1.5">
+              <input ref={importInput} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) void doImport(file); }} />
+              <button onClick={() => importInput.current?.click()} disabled={busy} className="flex flex-1 items-center justify-center gap-1 rounded-sm border border-border bg-raised py-1 hover:bg-border/60 disabled:opacity-50"><Upload size={13} />Import</button>
+              <button onClick={doExport} disabled={busy || saved.length === 0} className="flex flex-1 items-center justify-center gap-1 rounded-sm border border-border bg-raised py-1 hover:bg-border/60 disabled:opacity-50"><Download size={13} />Export</button>
             </div>
           </div>
 
@@ -82,6 +234,11 @@ export function ConnectionDialog() {
                   <select className="mt-0.5 w-full" value={f.auth} onChange={set("auth")}>{(Object.keys(AUTH_LABEL) as AuthMethod[]).map((a) => <option key={a} value={a}>{AUTH_LABEL[a]}</option>)}</select>
                 </label>
               </div>
+              <label className="block"><span className="text-muted">Environment</span>
+                <select className="mt-0.5 w-full" value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value as Environment, allowProductionWrites: false })}>
+                  <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
+                </select>
+              </label>
               {f.auth === "profile" && <label className="block"><span className="text-muted">Profile name</span><input className="mt-0.5 w-full" value={f.profile} onChange={set("profile")} /></label>}
               {f.auth === "keys" && (
                 <>
@@ -91,8 +248,42 @@ export function ConnectionDialog() {
                   {!canStoreSecrets && <div className="rounded-sm bg-raised px-2 py-1 text-[12px] text-muted">Keys can't be stored on this system, so you'll re-enter them each time. In Docker, set STUDIO_SECRET to enable encrypted storage.</div>}
                 </>
               )}
-              {(f.auth === "local" || f.endpoint) && <label className="block"><span className="text-muted">Endpoint</span><input className="mt-0.5 w-full" placeholder="http://localhost:8000" value={f.endpoint} onChange={set("endpoint")} /></label>}
-              {f.auth !== "local" && !f.endpoint && <button type="button" className="text-[12px] text-accent" onClick={() => setF({ ...f, endpoint: "http://localhost:8000" })}>Use custom endpoint</button>}
+              {!f.sshEnabled && (f.auth === "local" || f.endpoint) && <label className="block"><span className="text-muted">Endpoint</span><input className="mt-0.5 w-full" placeholder="http://localhost:8000 or https://…" value={f.endpoint} onChange={set("endpoint")} /></label>}
+              {!f.sshEnabled && f.auth !== "local" && !f.endpoint && <button type="button" className="text-[12px] text-accent" onClick={() => setF({ ...f, endpoint: "http://localhost:8000" })}>Use custom endpoint</button>}
+              <div className="space-y-1">
+                <label className="block"><span className="text-muted">Custom TLS CA certificate <span className="text-[11px]">(optional PEM)</span></span>
+                  <textarea rows={3} className="mt-0.5 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----" value={f.tlsCaCertificate} onChange={(e) => setF({ ...f, tlsCaCertificate: e.target.value })} />
+                </label>
+                <div className="text-[11px] text-muted">HTTPS is certificate-verified by default. A custom CA replaces the system CA set for this connection; certificate verification cannot be disabled.</div>
+              </div>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={f.sshEnabled} onChange={(e) => setF({ ...f, sshEnabled: e.target.checked })} />Use an SSH tunnel</label>
+              {f.sshEnabled && (
+                <div className="space-y-2 rounded-sm border border-border bg-raised/40 p-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <label><span className="text-muted">SSH host</span><input className="mt-0.5 w-full" value={f.sshHost} onChange={(e) => setF({ ...f, sshHost: e.target.value })} /></label>
+                    <label><span className="text-muted">SSH port</span><input type="number" min={1} max={65535} className="mt-0.5 w-full" value={f.sshPort} onChange={(e) => setF({ ...f, sshPort: Number(e.target.value) })} /></label>
+                    <label><span className="text-muted">SSH username</span><input className="mt-0.5 w-full" value={f.sshUsername} onChange={(e) => setF({ ...f, sshUsername: e.target.value })} /></label>
+                    <label><span className="text-muted">Destination host</span><input className="mt-0.5 w-full" value={f.sshTargetHost} onChange={(e) => setF({ ...f, sshTargetHost: e.target.value })} /></label>
+                    <label><span className="text-muted">Destination port</span><input type="number" min={1} max={65535} className="mt-0.5 w-full" value={f.sshTargetPort} onChange={(e) => setF({ ...f, sshTargetPort: Number(e.target.value) })} /></label>
+                    <label><span className="text-muted">SSH authentication</span><select className="mt-0.5 w-full" value={f.sshAuth} onChange={(e) => setF({ ...f, sshAuth: e.target.value as Form["sshAuth"], sshIdentityFile: "" })}><option value="agent">System SSH agent / default key</option><option value="identityFile">Identity file path</option></select></label>
+                  </div>
+                  <label className="block"><span className="text-muted">SSH server SHA-256 fingerprint</span><input className="mt-0.5 w-full font-mono text-[11px]" placeholder="SHA256:…" value={f.sshHostFingerprint} onChange={(e) => setF({ ...f, sshHostFingerprint: e.target.value })} /></label>
+                  <div className="text-[11px] text-muted">The host key is pinned and verified on every connection. Obtain it from your administrator or `ssh-keyscan -t ed25519 HOST | ssh-keygen -lf -`.</div>
+                  {f.sshAuth === "identityFile" && <label className="block"><span className="text-muted">Identity file path</span><input className="mt-0.5 w-full font-mono text-[11px]" placeholder="~/.ssh/id_ed25519" value={f.sshIdentityFile} onChange={(e) => setF({ ...f, sshIdentityFile: e.target.value })} /></label>}
+                  <div className="text-[11px] text-muted">Authentication is delegated to OpenSSH and your system agent. Passphrases are handled by your agent, not stored by the workbench.</div>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={f.sshTls} onChange={(e) => setF({ ...f, sshTls: e.target.checked })} />Use verified TLS through the tunnel</label>
+                  {f.sshTls && <label className="block"><span className="text-muted">TLS server name</span><input className="mt-0.5 w-full" placeholder={f.sshTargetHost} value={f.sshTlsServerName} onChange={(e) => setF({ ...f, sshTlsServerName: e.target.value })} /></label>}
+                </div>
+              )}
+              {f.environment === "production" && (
+                <label className="flex items-start gap-2 rounded-sm border border-danger/40 bg-danger/10 p-2 text-danger">
+                  <input type="checkbox" className="mt-0.5" checked={f.allowProductionWrites} onChange={(e) => {
+                    if (e.target.checked && !confirm(`Unlock writes to production for this session?\n\n${f.name}\n\nThis does not change the saved read-only setting.`)) return;
+                    setF({ ...f, allowProductionWrites: e.target.checked });
+                  }} />
+                  <span>Unlock production writes for this session only <span className="block text-[11px]">Production stays read-only unless explicitly unlocked here. This unlock is never saved or exported.</span></span>
+                </label>
+              )}
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={f.readOnly} onChange={(e) => setF({ ...f, readOnly: e.target.checked, allowSchemaChanges: e.target.checked ? false : f.allowSchemaChanges })} />
                 <span>Read-only <span className="text-muted">(adding, editing and deleting items is blocked)</span></span></label>
               <label className={`flex items-start gap-2 ${f.readOnly ? "opacity-50" : ""}`}><input type="checkbox" className="mt-0.5" disabled={f.readOnly} checked={f.allowSchemaChanges} onChange={(e) => setF({ ...f, allowSchemaChanges: e.target.checked })} />
@@ -104,7 +295,7 @@ export function ConnectionDialog() {
             <div className="flex justify-end gap-2 border-t border-border p-2">
               {connection && <button type="button" onClick={() => setShowConnect(false)} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Close</button>}
               <button type="button" onClick={doSave} disabled={busy || !f.name.trim()} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Save</button>
-              <button disabled={busy || (keysNeeded && !f.accessKeyId)} className="rounded-sm bg-accent px-4 py-1.5 text-white">{busy ? "Connecting…" : "Connect"}</button>
+              <button disabled={busy || (keysNeeded && (!f.accessKeyId || !f.secretAccessKey))} className="rounded-sm bg-accent px-4 py-1.5 text-white">{busy ? "Connecting…" : "Connect"}</button>
             </div>
           </form>
         </div>

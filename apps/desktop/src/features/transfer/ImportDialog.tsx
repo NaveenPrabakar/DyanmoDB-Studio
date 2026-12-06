@@ -28,7 +28,10 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
   async function start() {
     if (!file || !preview) return;
     const n = preview.checked - preview.invalid;
-    if (!confirm(`Write ${preview.truncated ? "at least " : ""}${n.toLocaleString()} items into "${table}"?\n\nItems whose key already exists will be OVERWRITTEN.`)) return;
+    const collision = preview.format === "sql"
+      ? "PartiQL INSERT rejects items whose key already exists."
+      : "Items whose key already exists will be OVERWRITTEN.";
+    if (!confirm(`Write ${preview.truncated ? "at least " : ""}${n.toLocaleString()} items into "${table}"?\n\n${collision}`)) return;
     const r = await studio.startImport(file.uploadId, table);
     if (!r.ok) return setError(r.error);
     notified.current = false;
@@ -44,7 +47,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
           <button onClick={onClose} disabled={running} className="rounded-sm p-0.5 hover:bg-border"><X size={14} /></button>
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
-          <div className="text-muted">Accepts a JSON array or JSON Lines file. Every item must include this table's key attribute(s). Items with an existing key are overwritten.</div>
+          <div className="text-muted">Accepts JSON, JSON Lines, concatenated BSON documents, or one DynamoDB PartiQL INSERT INTO … VALUE statement per line. Each record must include this table's key attributes. SQL imports are restricted to INSERT statements for this table.</div>
           <div className="flex items-center gap-3">
             <button onClick={choose} disabled={busy || running} className="flex items-center gap-1 rounded-sm border border-border bg-raised px-3 py-1.5 hover:bg-border/60"><Upload size={13} />{file ? "Choose a different file…" : "Choose file…"}</button>
             {file && <span>{file.name} <span className="text-muted">({fmtBytes(file.size)})</span></span>}
@@ -56,7 +59,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
               <div>
                 <span className="text-ok">{valid.toLocaleString()}{preview.truncated ? "+" : ""} valid</span>
                 {preview.invalid > 0 && <span className="text-danger"> · {preview.invalid.toLocaleString()} will be skipped</span>}
-                <span className="text-muted"> · {preview.format === "json" ? "JSON array" : "JSON Lines"}{preview.truncated ? " · checked the first 10,000 items" : ""}</span>
+                <span className="text-muted"> · {preview.format.toUpperCase()}{preview.truncated ? " · checked the first 10,000 items" : ""}</span>
               </div>
               {preview.problems.length > 0 && <ul className="list-disc rounded-sm bg-danger/10 p-2 pl-6 text-[12px] text-danger">{preview.problems.map((p, i) => <li key={i}>{p}</li>)}</ul>}
               {preview.sample.length > 0 && <div className="max-h-[200px] overflow-auto border border-border"><DataGrid items={preview.sample} keyNames={[]} selected={null} onSelect={() => {}} onOpen={() => {}} /></div>}

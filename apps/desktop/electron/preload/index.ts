@@ -22,6 +22,7 @@ const api: StudioApi = {
   startImport: (uploadId, table) => ipcRenderer.invoke(IPC.startImport, uploadId, table),
   listConnections: () => ipcRenderer.invoke(IPC.listConnections),
   saveConnection: (config) => ipcRenderer.invoke(IPC.saveConnection, config),
+  duplicateConnection: (id, newId, name) => ipcRenderer.invoke(IPC.duplicateConnection, id, newId, name),
   deleteConnection: (id) => ipcRenderer.invoke(IPC.deleteConnection, id),
   listQueries: () => ipcRenderer.invoke(IPC.listQueries),
   saveQuery: (input) => ipcRenderer.invoke(IPC.saveQuery, input),

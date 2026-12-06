@@ -25,7 +25,7 @@ export function registerIpc() {
   ipcMain.handle(IPC.previewImport, (_e, uploadId: string, table: string) => studioService.previewImport(uploadId, table));
   ipcMain.handle(IPC.startImport, (_e, uploadId: string, table: string) => studioService.startImport(uploadId, table));
   ipcMain.handle(IPC.pickImportFile, () => guard(async (): Promise<UploadInfo | null> => {
-    const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ["openFile"], filters: [{ name: "JSON / JSON Lines", extensions: ["json", "jsonl", "ndjson"] }] });
+    const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ["openFile"], filters: [{ name: "Data files", extensions: ["json", "jsonl", "ndjson", "bson", "sql"] }] });
     return r.canceled || !r.filePaths[0] ? null : registerLocalFile(r.filePaths[0]);
   }));
   ipcMain.handle(IPC.saveExport, (_e, jobId: string) => guard(async () => {
@@ -37,6 +37,7 @@ export function registerIpc() {
   }));
   ipcMain.handle(IPC.listConnections, () => studioService.listConnections());
   ipcMain.handle(IPC.saveConnection, (_e, c: ConnectionConfig) => studioService.saveConnection(c));
+  ipcMain.handle(IPC.duplicateConnection, (_e, id: string, newId: string, name: string) => studioService.duplicateConnection(id, newId, name));
   ipcMain.handle(IPC.deleteConnection, (_e, id: string) => studioService.deleteConnection(id));
   ipcMain.handle(IPC.listQueries, () => studioService.listQueries());
   ipcMain.handle(IPC.saveQuery, (_e, input: SaveQueryInput) => studioService.saveQuery(input));

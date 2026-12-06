@@ -37,7 +37,7 @@ const httpStudio: StudioApi = {
     new Promise((resolve) => {
       const input = document.createElement("input");
       input.type = "file";
-      input.accept = ".json,.jsonl,.ndjson";
+      input.accept = ".json,.jsonl,.ndjson,.bson,.sql";
       input.oncancel = () => resolve({ ok: true, data: null });
       input.onchange = async () => {
         const f = input.files?.[0];
@@ -51,6 +51,7 @@ const httpStudio: StudioApi = {
     }),
   listConnections: () => post("/api/connections/list"),
   saveConnection: (config) => post("/api/connections/save", config),
+  duplicateConnection: (id, newId, name) => post("/api/connections/duplicate", { id, newId, name }),
   deleteConnection: (id) => post("/api/connections/delete", { id }),
   listQueries: () => post("/api/queries/list"),
   saveQuery: (input) => post("/api/queries/save", input),

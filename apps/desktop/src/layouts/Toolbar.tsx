@@ -20,8 +20,8 @@ export function Toolbar() {
       <Btn icon={SunMoon} label="Toggle theme" onClick={toggleTheme} />
       <div className="ml-auto flex items-center gap-2 text-[12px]">
         {connection && (
-          <span className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${connection.readOnly ? "bg-ok/15 text-ok" : "bg-danger/15 text-danger"} ${connection.allowSchemaChanges ? "font-semibold ring-1 ring-danger/50" : ""}`}>
-            {connection.readOnly ? <Lock size={12} /> : <Unlock size={12} />}{connection.readOnly ? "Read-only" : connection.allowSchemaChanges ? "Read / write + schema" : "Read / write"}
+          <span className={`flex items-center gap-1 rounded-sm px-2 py-0.5 ${connection.environment === "production" || !connection.readOnly ? "bg-danger/15 text-danger" : "bg-ok/15 text-ok"} ${connection.allowSchemaChanges ? "font-semibold ring-1 ring-danger/50" : ""}`}>
+            {connection.readOnly ? <Lock size={12} /> : <Unlock size={12} />}{connection.environment === "production" ? "PRODUCTION · " : ""}{connection.readOnly ? "Read-only" : connection.allowSchemaChanges ? "Read / write + schema" : "Read / write"}
           </span>
         )}
       </div>

@@ -7,6 +7,7 @@ import readline from "node:readline";
 import { once } from "node:events";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { ExportFormat, ExportRequest, ImportPreview, Item, JobStatus, UploadInfo } from "@nosql-studio/shared-types";
+import { decodeBsonDocument, encodeBsonDocument, encodePartiqlInsert, parsePartiqlInsert } from "./transfer-formats";
 
 // Exports and imports run as background jobs that stream through temp files, so big tables never sit in memory.
 const dir = path.join(os.tmpdir(), "nosql-studio");
@@ -27,6 +28,7 @@ const CANCELLED = "cancelled";
 // Destroying a stream with a write in flight emits 'error'. Unhandled, that would crash the whole process.
 const openOut = (file: string) => { const ws = fs.createWriteStream(file); ws.on("error", () => {}); return ws; };
 const write = async (ws: fs.WriteStream, s: string) => { if (!ws.write(s)) await once(ws, "drain"); };
+const writeBuffer = async (ws: fs.WriteStream, buffer: Buffer) => { if (!ws.write(buffer)) await once(ws, "drain"); };
 const closeStream = (ws: fs.WriteStream) => new Promise<void>((res, rej) => { ws.once("error", rej); ws.end(() => res()); });
 const safeName = (s: string) => s.replace(/[^\w.-]+/g, "_").slice(0, 80) || "export";
 
@@ -61,7 +63,8 @@ const csvCell = (s: string) => (/[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g,
 const cellValue = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
 export function startExport(adapter: DatabaseAdapter, req: ExportRequest): JobStatus {
-  const ext = req.format === "csv" ? "csv" : req.format === "json" ? "json" : "jsonl";
+  const ext = req.format === "csv" ? "csv" : req.format === "json" ? "json" : req.format === "bson" ? "bson" : req.format === "sql" ? "sql" : "jsonl";
+  if (req.format === "sql" && !exportTable(req.source)) throw new Error("SQL export needs a SELECT statement with a recognizable table name.");
   const job = newJob("export", `${safeName(req.name)}.${ext}`);
   runExport(adapter, req, job).catch((e) => finish(job, e));
   return { ...job.status };
@@ -74,6 +77,7 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
   const columns = new Set<string>();
   const ws = openOut(spool);
   try {
+    const table = exportTable(req.source);
     let startKey: Item | undefined;
     let token: string | undefined;
     const max = req.maxRows ?? Infinity;
@@ -89,7 +93,7 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
       }
       status.capacity = (status.capacity ?? 0) + cu;
       for (const item of items.slice(0, max - status.rows)) {
-        const line = JSON.stringify(item) + "\n";
+        const line = req.format === "sql" ? encodePartiqlInsert(table!, item) : JSON.stringify(item) + "\n";
         await write(ws, line);
         if (req.format === "csv") for (const k of Object.keys(item)) columns.add(k);
         status.rows++; status.bytes += line.length;
@@ -110,9 +114,32 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
   }
 }
 
+function exportTable(source: ExportRequest["source"]): string | undefined {
+  if (source.kind === "query") return source.request.table;
+  const sql = source.statement.replace(/'(?:''|[^'])*'/g, "''").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\r\n]*/g, " ");
+  const match = /\bfrom\s+("[^"]+"|[A-Za-z_][\w.$-]*)/i.exec(sql);
+  return match?.[1].replace(/^"|"$/g, "").replace(/""/g, '"');
+}
+
 /** Turns the JSON-lines spool into the requested format. CSV needs every column up front, hence the spool. */
 async function finalize(format: ExportFormat, columns: Set<string>, spool: string, out: string, signal: AbortSignal) {
-  if (format === "jsonl") return fsp.rename(spool, out);
+  if (format === "jsonl" || format === "sql") return fsp.rename(spool, out);
+  if (format === "bson") {
+    const ws = openOut(out);
+    const rl = readline.createInterface({ input: fs.createReadStream(spool, { encoding: "utf8" }), crlfDelay: Infinity });
+    try {
+      for await (const line of rl) {
+        if (!line) continue;
+        if (signal.aborted) throw new Error(CANCELLED);
+        await writeBuffer(ws, encodeBsonDocument(JSON.parse(line) as Item));
+      }
+      await closeStream(ws);
+    } catch (error) {
+      rl.close(); ws.destroy();
+      throw error;
+    }
+    return;
+  }
   const ws = openOut(out);
   const rl = readline.createInterface({ input: fs.createReadStream(spool, { encoding: "utf8" }), crlfDelay: Infinity });
   const cols = [...columns];
@@ -124,6 +151,7 @@ async function finalize(format: ExportFormat, columns: Set<string>, spool: strin
     if (format === "json") { await write(ws, (first ? "" : ",\n") + line); first = false; }
     else { const row = JSON.parse(line) as Item; await write(ws, cols.map((c) => csvCell(cellValue(row[c]))).join(",") + "\r\n"); }
   }
+
   if (format === "json") await write(ws, "\n]\n");
   await closeStream(ws);
 }
@@ -171,37 +199,89 @@ async function* readObjects(file: string): AsyncGenerator<string> {
   if (depth > 0) throw new Error("The file ends in the middle of an item (is it truncated?)");
 }
 
-function parseItem(text: string, keyNames: string[]): { item: Item } | { error: string } {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch (e) { return { error: `invalid JSON (${(e as Error).message})` }; }
-  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "not a JSON object" };
-  const item = v as Item;
+function validateItem(value: unknown, keyNames: string[]): { item: Item } | { error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { error: "not an item object" };
+  const item = value as Item;
   const missing = keyNames.filter((k) => item[k] === undefined || item[k] === null);
   return missing.length ? { error: `missing key attribute(s): ${missing.join(", ")}` } : { item };
 }
 
-async function detectFormat(file: string): Promise<"json" | "jsonl"> {
-  const fh = await fsp.open(file, "r");
+function parseJsonItem(text: string, keyNames: string[]): { item: Item } | { error: string } {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch (e) { return { error: `invalid JSON (${(e as Error).message})` }; }
+  return validateItem(value, keyNames);
+}
+
+async function detectFormat(up: Upload): Promise<ImportPreview["format"]> {
+  const ext = path.extname(up.name).toLowerCase();
+  if (ext === ".bson") return "bson";
+  if (ext === ".sql") return "sql";
+  const fh = await fsp.open(up.path, "r");
   try {
     const { buffer, bytesRead } = await fh.read(Buffer.alloc(65536), 0, 65536, 0);
-    return buffer.toString("utf8", 0, bytesRead).replace(/^\uFEFF/, "").trimStart().startsWith("[") ? "json" : "jsonl";
+    const text = buffer.toString("utf8", 0, bytesRead).replace(/^\uFEFF/, "").trimStart();
+    if (text.startsWith("[")) return "json";
+    if (/^INSERT\s+INTO\b/i.test(text)) return "sql";
+    if (text.startsWith("{")) return "jsonl";
+    return "bson";
   } finally { await fh.close(); }
 }
 
-export async function previewImport(uploadId: string, keyNames: string[]): Promise<ImportPreview> {
+async function* readBsonDocuments(file: string): AsyncGenerator<Item> {
+  let pending = Buffer.alloc(0);
+  for await (const chunk of fs.createReadStream(file)) {
+    pending = pending.length ? Buffer.concat([pending, chunk as Buffer]) : chunk as Buffer;
+    let offset = 0;
+    while (pending.length - offset >= 4) {
+      const length = pending.readInt32LE(offset);
+      if (length < 5 || length > 16 * 1024 * 1024) throw new Error("Invalid BSON document length.");
+      if (pending.length - offset < length) break;
+      const decoded = decodeBsonDocument(pending, offset);
+      if (decoded.next !== offset + length) throw new Error("BSON decoder returned an inconsistent document length.");
+      yield decoded.item;
+      offset = decoded.next;
+    }
+    if (offset) pending = pending.subarray(offset);
+  }
+  if (pending.length) throw new Error("The BSON file ends in the middle of a document.");
+}
+
+async function* readSqlStatements(file: string): AsyncGenerator<string> {
+  const lines = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of lines) if (line.trim()) yield line;
+}
+
+async function* readImportRecords(up: Upload, format: ImportPreview["format"]): AsyncGenerator<unknown> {
+  if (format === "bson") yield* readBsonDocuments(up.path);
+  else if (format === "sql") yield* readSqlStatements(up.path);
+  else yield* readObjects(up.path);
+}
+
+function parseImportRecord(raw: unknown, format: ImportPreview["format"], keyNames: string[], table: string): { item: Item } | { error: string } {
+  if (format === "json" || format === "jsonl") return parseJsonItem(String(raw), keyNames);
+  if (format === "bson") return validateItem(raw, keyNames);
+  let item: Item;
+  try { item = parsePartiqlInsert(String(raw), table); }
+  catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
+  return validateItem(item, keyNames);
+}
+
+export async function previewImport(uploadId: string, keyNames: string[], table?: string): Promise<ImportPreview> {
   const up = getUpload(uploadId);
+  const format = await detectFormat(up);
+  if (format === "sql" && !table) throw new Error("The target table is required to preview a PartiQL import.");
   const sample: Item[] = []; const problems: string[] = [];
   let checked = 0, invalid = 0, truncated = false;
   try {
-    for await (const text of readObjects(up.path)) {
-      if (checked >= 10_000) { truncated = true; break; } // preview looks at the first 10k items only
+    for await (const record of readImportRecords(up, format)) {
+      if (checked >= 10_000) { truncated = true; break; }
       checked++;
-      const r = parseItem(text, keyNames);
+      const r = parseImportRecord(record, format, keyNames, table ?? "");
       if ("error" in r) { invalid++; if (problems.length < 5) problems.push(`Item ${checked}: ${r.error}`); }
       else if (sample.length < 5) sample.push(r.item);
     }
   } catch (e) { invalid++; problems.push(e instanceof Error ? e.message : String(e)); }
-  return { format: await detectFormat(up.path), sample, checked, invalid, problems, truncated };
+  return { format, sample, checked, invalid, problems, truncated };
 }
 
 export function startImport(adapter: DatabaseAdapter, table: string, keyNames: string[], uploadId: string, onDone?: (s: JobStatus) => void): JobStatus {
@@ -223,19 +303,30 @@ async function runImport(adapter: DatabaseAdapter, table: string, keyNames: stri
     batch = [];
   };
   try {
+    const format = await detectFormat(up);
     let n = 0;
-    for await (const text of readObjects(up.path)) {
+    for await (const record of readImportRecords(up, format)) {
       if (abort.signal.aborted) throw new Error(CANCELLED);
       n++;
-      const r = parseItem(text, keyNames);
+      const r = parseImportRecord(record, format, keyNames, table);
       if ("error" in r) { status.failed++; status.note ??= `Item ${n}: ${r.error}`; continue; }
+      if (format === "sql") {
+        try {
+          await adapter.executeStatement({ statement: String(record) });
+          status.rows++;
+        } catch (error) {
+          if ((error as Error).name === "ResourceNotFoundException") throw error;
+          status.failed++;
+          status.note ??= `Item ${n}: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        continue;
+      }
       batch.push(r.item);
-      if (batch.length === 25) await flush(); // BatchWriteItem takes 25 at a time
+      if (batch.length === 25) await flush();
     }
     await flush();
     finish(job);
   } catch (e) {
-    // Items already read are valid, so don't lose the partial batch unless the user cancelled.
     if (!abort.signal.aborted && !(e instanceof Error && e.message === CANCELLED)) await flush().catch(() => {});
     finish(job, e);
   } finally {

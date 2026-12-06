@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "npm run dev -w @nosql-studio/desktop",
     "build": "npm run build -w @nosql-studio/desktop",
-    "typecheck": "npm run typecheck -w @nosql-studio/desktop"
+    "typecheck": "npm run typecheck -w @nosql-studio/desktop",
+    "test": "node tests/run-unit-tests.mjs"
   }
 }

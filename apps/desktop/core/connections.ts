@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { ConnectionConfig, SavedConnection } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, SavedConnection, SavedSshTunnel } from "@nosql-studio/shared-types";
 
 /** Encrypts the access keys at rest. Electron backs it with the OS keychain, the web server with a passphrase. */
 export interface SecretBox { readonly available: boolean; encrypt(plain: string): string; decrypt(cipher: string): string }
 
 type SecretFields = "accessKeyId" | "secretAccessKey" | "sessionToken";
-type StoredConnection = Omit<ConnectionConfig, SecretFields> & { secrets?: string };
+type ConnectionSecrets = { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string };
+type StoredConnection = Omit<ConnectionConfig, SecretFields | "ssh" | "allowProductionWrites"> & {
+  ssh?: SavedSshTunnel; secrets?: string; hasAccessKeySecret?: boolean;
+};
 
 const noBox: SecretBox = { available: false, encrypt: () => { throw new Error("No secret storage"); }, decrypt: () => { throw new Error("No secret storage"); } };
 let file = "";
@@ -49,29 +52,62 @@ const write = (connections: StoredConnection[]) => {
 
 const toSaved = (r: StoredConnection): SavedConnection => ({
   id: r.id, name: r.name, engine: r.engine, region: r.region, auth: r.auth,
-  profile: r.profile, endpoint: r.endpoint, readOnly: r.readOnly ?? true, allowSchemaChanges: r.allowSchemaChanges ?? false, hasSecret: !!r.secrets,
+  profile: r.profile, endpoint: r.endpoint, environment: r.environment ?? "development", tlsCaCertificate: r.tlsCaCertificate,
+  ssh: r.ssh, readOnly: r.readOnly ?? true, allowSchemaChanges: r.allowSchemaChanges ?? false, hasSecret: !!r.secrets,
+  hasAccessKeySecret: r.hasAccessKeySecret ?? (r.auth === "keys" && !!r.secrets),
 });
 
 export const listSaved = (): SavedConnection[] => read().map(toSaved);
 
 /** If the UI sent a saved connection without keys, fill them in from storage. */
 export function withStoredSecrets(c: ConnectionConfig): ConnectionConfig {
-  if (c.auth !== "keys" || c.accessKeyId) return c;
+  if (!c.id) return c;
   const stored = read().find((r) => r.id === c.id);
   if (!stored?.secrets) return c;
-  try { return { ...c, ...JSON.parse(box.decrypt(stored.secrets)) }; } catch { return c; }
+  try {
+    const secrets = JSON.parse(box.decrypt(stored.secrets)) as ConnectionSecrets;
+    return {
+      ...c,
+      ...(c.auth === "keys" && !c.accessKeyId ? {
+        accessKeyId: secrets.accessKeyId, secretAccessKey: secrets.secretAccessKey, sessionToken: secrets.sessionToken,
+      } : {}),
+    };
+  } catch { return c; }
 }
 
 export function saveConnection(c: ConnectionConfig): void {
   const list = read();
   const prev = list.find((r) => r.id === c.id);
-  const { accessKeyId, secretAccessKey, sessionToken, ...rest } = c;
-  let secrets = c.auth === "keys" ? prev?.secrets : undefined; // blank keys on an edit mean "keep the stored ones"
-  if (c.auth === "keys" && accessKeyId && secretAccessKey && box.available) {
-    secrets = box.encrypt(JSON.stringify({ accessKeyId, secretAccessKey, sessionToken: sessionToken || undefined }));
+  const { accessKeyId, secretAccessKey, sessionToken, ssh, allowProductionWrites: _sessionUnlock, ...rest } = c;
+  const previous = prev?.secrets && box.available ? JSON.parse(box.decrypt(prev.secrets)) as ConnectionSecrets : undefined;
+  const secrets: ConnectionSecrets = { ...(previous ?? {}) };
+
+  if (c.auth !== "keys") {
+    delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken;
+  } else if (accessKeyId && secretAccessKey) {
+    secrets.accessKeyId = accessKeyId;
+    secrets.secretAccessKey = secretAccessKey;
+    if (sessionToken) secrets.sessionToken = sessionToken; else delete secrets.sessionToken;
   }
-  const rec: StoredConnection = { ...rest, ...(secrets ? { secrets } : {}) };
+
+  let encrypted = prev?.secrets && !box.available ? prev.secrets : undefined;
+  if (box.available && Object.keys(secrets).length) encrypted = box.encrypt(JSON.stringify(secrets));
+  if (box.available && !Object.keys(secrets).length) encrypted = undefined;
+  const storedSsh = ssh;
+  const rec: StoredConnection = {
+    ...rest, ...(storedSsh ? { ssh: storedSsh } : {}),
+    ...(encrypted ? { secrets: encrypted } : {}),
+    hasAccessKeySecret: rest.auth === "keys" && (box.available ? !!secrets.accessKeyId && !!secrets.secretAccessKey : !!prev?.hasAccessKeySecret),
+  };
   write(prev ? list.map((r) => (r.id === c.id ? rec : r)) : [...list, rec]);
+}
+
+export function duplicateSaved(id: string, newId: string, name: string): void {
+  const list = read();
+  const source = list.find((r) => r.id === id);
+  if (!source) throw new Error("Saved connection not found.");
+  if (list.some((r) => r.id === newId)) throw new Error("A connection with that ID already exists.");
+  write([...list, { ...source, id: newId, name }]);
 }
 
 export const deleteSaved = (id: string) => write(read().filter((r) => r.id !== id));

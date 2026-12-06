@@ -4,7 +4,13 @@ import type { ExportFormat, ExportSource } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
 import { fmtBytes, useJob } from "./useJob";
 
-const FORMATS: [ExportFormat, string][] = [["json", "JSON (one array)"], ["jsonl", "JSON Lines (one item per line)"], ["csv", "CSV (nested values become JSON text)"]];
+const FORMATS: [ExportFormat, string][] = [
+  ["json", "JSON (one array)"],
+  ["jsonl", "JSON Lines (one item per line)"],
+  ["csv", "CSV (nested values become JSON text)"],
+  ["bson", "BSON (concatenated documents)"],
+  ["sql", "DynamoDB PartiQL INSERT script"],
+];
 
 export function ExportDialog({ source, name, onClose }: { source: ExportSource; name: string; onClose: () => void }) {
   const [format, setFormat] = useState<ExportFormat>("json");
@@ -39,6 +45,7 @@ export function ExportDialog({ source, name, onClose }: { source: ExportSource; 
             {source.kind === "query" ? "Exports every item matching the current scan or query, across all pages." : "Exports every row this SELECT returns, across all pages."}{" "}
             A large export reads a lot of data and uses read capacity.
           </div>
+          {format === "sql" && <div className="rounded-sm bg-amber-500/10 p-2 text-[12px] text-amber-500">PartiQL cannot represent DynamoDB binary attributes. This format exports INSERT statements for the selected table; unsupported values stop the export with an error.</div>}
           <div className="grid grid-cols-[1fr_130px] gap-3">
             <label><span className="text-muted">Format</span>
               <select className="mt-0.5 w-full" value={format} disabled={running} onChange={(e) => setFormat(e.target.value as ExportFormat)}>{FORMATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>

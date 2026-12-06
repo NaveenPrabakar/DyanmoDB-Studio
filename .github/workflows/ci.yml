@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web app and server
+        run: npm run build:web -w @nosql-studio/desktop
+
+      - name: Install Playwright
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Run schema browser tests against mock DynamoDB
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio-schema"
+          node tests/mock-dynamodb.mjs >"$RUNNER_TEMP/mock-schema.log" 2>&1 &
+          mock_pid=$!
+          DATA_DIR="$RUNNER_TEMP/studio-schema" HOST=127.0.0.1 PORT=3995 \
+            node apps/desktop/dist-server/server.cjs >"$RUNNER_TEMP/server-schema.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" "$mock_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -sS -o /dev/null http://127.0.0.1:8003; then break; fi
+            sleep 1
+          done
+          curl --fail --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:3995/healthz
+          python tests/e2e_schema.py
+
+      - name: Run operation-log browser tests against mock DynamoDB
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio-oplog"
+          node tests/mock-dynamodb-items.mjs >"$RUNNER_TEMP/mock-items.log" 2>&1 &
+          mock_pid=$!
+          DATA_DIR="$RUNNER_TEMP/studio-oplog" HOST=127.0.0.1 PORT=3993 \
+            node apps/desktop/dist-server/server.cjs >"$RUNNER_TEMP/server-oplog.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" "$mock_pid" 2>/dev/null || true' EXIT
+          curl --fail --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8004/debug
+          curl --fail --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:3993/healthz
+          python tests/e2e_oplog.py

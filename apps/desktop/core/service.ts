@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ConnectionConfig, Item, CreateTableSpec, ExportRequest, JobStatus, ItemsRequest, TableChange, Result, StatementRequest, StudioApi } from "@nosql-studio/shared-types";
 import * as transfer from "./transfer";
 import { appendOp, clearOps, getOp, listOps, type NewOp } from "./oplog";
-import { canStoreSecrets, deleteSaved, listSaved, saveConnection, withStoredSecrets } from "./connections";
+import { canStoreSecrets, deleteSaved, duplicateSaved, listSaved, saveConnection, withStoredSecrets } from "./connections";
 import { deleteQuery, listQueries, saveQuery } from "./queries";
 import type { SaveQueryInput } from "@nosql-studio/shared-types";
 import { createAdapter, registerAdapter, type DatabaseAdapter } from "@nosql-studio/database-core";
@@ -11,6 +11,21 @@ import { DynamoDbAdapter } from "@nosql-studio/dynamodb-adapter";
 registerAdapter("dynamodb", () => new DynamoDbAdapter());
 
 const opt = z.string().optional();
+const SshTunnelSchema = z.object({
+  host: z.string().trim().regex(/^[A-Za-z0-9._:-]+$/, "SSH host must be a hostname or IP address"),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().trim().min(1, "SSH username is required"),
+  targetHost: z.string().trim().regex(/^[A-Za-z0-9._:-]+$/, "Tunnel destination host must be a hostname or IP address"),
+  targetPort: z.number().int().min(1).max(65535),
+  hostFingerprint: z.string().regex(/^SHA256:[A-Za-z0-9+/]{20,50}$/, "Enter the SSH server's SHA-256 host-key fingerprint"),
+  auth: z.enum(["agent", "identityFile"]),
+  identityFile: opt,
+  tls: z.boolean().optional(),
+  tlsServerName: opt,
+  password: opt,
+  privateKey: opt,
+  passphrase: opt,
+});
 const ConnectionSchema = z.object({
   id: z.string(),
   name: z.string().min(1, "Give the connection a name"),
@@ -22,8 +37,28 @@ const ConnectionSchema = z.object({
   secretAccessKey: opt,
   sessionToken: opt,
   endpoint: opt,
+  environment: z.enum(["development", "staging", "production"]).default("development"),
+  tlsCaCertificate: z.string().max(262144).optional(),
+  ssh: SshTunnelSchema.optional(),
+  allowProductionWrites: z.boolean().optional(),
   readOnly: z.boolean().optional(),
   allowSchemaChanges: z.boolean().optional(),
+}).superRefine((c, ctx) => {
+  if (c.tlsCaCertificate && !c.tlsCaCertificate.includes("-----BEGIN CERTIFICATE-----")) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
+  }
+  if (c.ssh?.tls && !c.ssh.tlsServerName?.trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ssh", "tlsServerName"], message: "Enter the TLS server name used through the SSH tunnel." });
+  }
+  if (c.ssh && !c.ssh.tls && c.tlsCaCertificate) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "Enable verified TLS through the SSH tunnel to use a custom TLS CA." });
+  }
+  if (c.ssh?.auth === "identityFile" && !c.ssh.identityFile?.trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ssh", "identityFile"], message: "Select an SSH identity file or use the system agent." });
+  }
+  if (c.tlsCaCertificate && !c.ssh?.tls && c.endpoint && !/^https:\/\//i.test(c.endpoint)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "A custom TLS CA requires an HTTPS endpoint." });
+  }
 });
 
 const NAME = /^[A-Za-z0-9_.-]{3,255}$/;
@@ -52,7 +87,7 @@ const ChangeSchema = z.discriminatedUnion("kind", [
 const ItemSchema = z.record(z.unknown());
 const ExportSchema = z.object({
   name: z.string().max(100).default("export"),
-  format: z.enum(["json", "jsonl", "csv"]),
+  format: z.enum(["json", "jsonl", "csv", "bson", "sql"]),
   maxRows: z.number().int().positive().optional(),
   source: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("query"), request: z.object({
@@ -165,6 +200,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   openConnection: (raw) =>
     wrap(async () => {
       const config = withStoredSecrets(ConnectionSchema.parse(raw) as ConnectionConfig); // fills in stored keys when the UI sent none
+      if (config.auth === "keys" && (!config.accessKeyId || !config.secretAccessKey)) throw new Error("Access key ID and secret access key are both required.");
       const who: Conn = { id: config.id, name: config.name, region: config.region };
       try {
         const next = createAdapter(config.engine);
@@ -172,7 +208,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
         const tables = await next.listTables();
         await adapter?.disconnect();
         adapter = next;
-        readOnly = config.readOnly ?? true;
+        readOnly = config.environment === "production" && config.allowProductionWrites !== true ? true : config.readOnly ?? true;
         allowSchema = !readOnly && config.allowSchemaChanges === true;
         current = who;
         keyCache.clear();
@@ -180,7 +216,11 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
         const mode = readOnly ? "read-only" : allowSchema ? "read/write + schema changes" : "read/write";
         // Only the auth *method* is logged, never keys or tokens.
         record({ kind: "connection.open", summary: `Connected to ${name} (${region}${endpoint ? `, ${endpoint}` : ""}) as ${mode}`, ok: true, details: { auth: config.auth, readOnly, allowSchemaChanges: allowSchema, endpoint } }, who);
-        return { summary: { id, name, engine, region, endpoint, readOnly, allowSchemaChanges: allowSchema }, tables };
+        return { summary: { id, name, engine, region, endpoint, environment: config.environment, ssh: config.ssh ? {
+          host: config.ssh.host, port: config.ssh.port, username: config.ssh.username,
+          targetHost: config.ssh.targetHost, targetPort: config.ssh.targetPort, hostFingerprint: config.ssh.hostFingerprint,
+          auth: config.ssh.auth, tls: config.ssh.tls, tlsServerName: config.ssh.tlsServerName,
+        } : undefined, readOnly, allowSchemaChanges: allowSchema }, tables };
       } catch (e) {
         record({ kind: "connection.open", summary: `Could not connect to ${config.name} (${config.region})`, ok: false, error: e instanceof Error ? e.message : String(e), details: { auth: config.auth } }, who);
         throw e;
@@ -268,7 +308,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   previewImport: (uploadId, table) =>
     wrap(async () => {
       const t = z.string().min(1).parse(table);
-      return transfer.previewImport(z.string().min(1).parse(uploadId), (await live().describeTable(t)).keys.map((k) => k.name));
+      return transfer.previewImport(z.string().min(1).parse(uploadId), (await live().describeTable(t)).keys.map((k) => k.name), t);
     }),
   startImport: (uploadId, table) =>
     wrap(async () => {
@@ -290,6 +330,11 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   saveConnection: (raw) =>
     wrap(async () => {
       saveConnection(ConnectionSchema.parse(raw) as ConnectionConfig);
+      return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
+    }),
+  duplicateConnection: (id, newId, name) =>
+    wrap(async () => {
+      duplicateSaved(z.string().min(1).parse(id), z.string().uuid().parse(newId), z.string().trim().min(1).parse(name));
       return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
     }),
   deleteConnection: (id) =>

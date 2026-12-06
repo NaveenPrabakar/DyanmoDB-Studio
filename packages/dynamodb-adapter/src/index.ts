@@ -1,6 +1,14 @@
 import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, ScanCommand, QueryCommand, PutItemCommand, DeleteItemCommand, GetItemCommand, ExecuteStatementCommand, BatchWriteItemCommand, CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, type TableDescription, type UpdateTableCommandInput, type KeySchemaElement, type AttributeDefinition, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { marshall, unmarshall } from "@aws-sdk/util-dynamodb";
 import { fromIni } from "@aws-sdk/credential-providers";
+import { NodeHttpHandler } from "@smithy/node-http-handler";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import net, { type AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import https from "node:https";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, TableChange, StatementRequest, StatementResult, TableDetails } from "@nosql-studio/shared-types";
 
@@ -56,9 +64,105 @@ const gsiCreate = (g: GsiSpec, tp?: { read: number; write: number }) => ({
 const isProvisioned = (t: TableDescription) =>
   t.BillingModeSummary?.BillingMode ? t.BillingModeSummary.BillingMode === "PROVISIONED" : (t.ProvisionedThroughput?.ReadCapacityUnits ?? 0) > 0;
 
+const getAvailablePort = async (): Promise<number> => {
+  const server = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const port = (server.address() as AddressInfo).port;
+  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return port;
+};
+
+const probePort = (port: number): Promise<boolean> => new Promise((resolve) => {
+  const socket = net.connect(port, "127.0.0.1");
+  socket.setTimeout(300);
+  socket.once("connect", () => { socket.destroy(); resolve(true); });
+  socket.once("error", () => resolve(false));
+  socket.once("timeout", () => { socket.destroy(); resolve(false); });
+});
+
+function scanPinnedHostKey(host: string, port: number, expected: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("ssh-keyscan", ["-T", "10", "-p", String(port), host], { timeout: 15000 }, (error, stdout, stderr) => {
+      const lines = stdout.split(/\r?\n/).filter((line) => line && !line.startsWith("#"));
+      for (const line of lines) {
+        const parts = line.trim().split(/\s+/);
+        const keyType = parts[parts.length - 2];
+        const key = parts[parts.length - 1];
+        if (!keyType || !key) continue;
+        const fingerprint = `SHA256:${createHash("sha256").update(Buffer.from(key, "base64")).digest("base64").replace(/=+$/, "")}`;
+        if (fingerprint === expected) return resolve(`${port === 22 ? host : `[${host}]:${port}`} ${keyType} ${key}\n`);
+      }
+      if (error?.code === "ENOENT") return reject(new Error("OpenSSH client tools (ssh and ssh-keyscan) are required for SSH tunnels."));
+      reject(new Error(`SSH host fingerprint verification failed${stderr.trim() ? `: ${stderr.trim()}` : ""}.`));
+    });
+  });
+}
+
+interface OpenSshTunnel {
+  port: number;
+  close: () => Promise<void>;
+}
+
+async function openSshTunnel(config: NonNullable<ConnectionConfig["ssh"]>): Promise<OpenSshTunnel> {
+  const pinnedKey = await scanPinnedHostKey(config.host, config.port, config.hostFingerprint);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "nosql-studio-ssh-"));
+  const knownHosts = path.join(directory, "known_hosts");
+  await fs.writeFile(knownHosts, pinnedKey, { mode: 0o600 });
+  const port = await getAvailablePort();
+  const globalKnownHosts = process.platform === "win32" ? "NUL" : "/dev/null";
+  const identity = config.auth === "identityFile" && config.identityFile
+    ? config.identityFile.replace(/^~(?=[\\/])/, os.homedir())
+    : undefined;
+  const args = [
+    "-N", "-p", String(config.port), "-l", config.username,
+    "-L", `127.0.0.1:${port}:${config.targetHost}:${config.targetPort}`,
+    "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    "-o", `UserKnownHostsFile=${knownHosts}`, "-o", `GlobalKnownHostsFile=${globalKnownHosts}`,
+    "-o", "UpdateHostKeys=no", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=15",
+    ...(identity ? ["-i", identity, "-o", "IdentitiesOnly=yes"] : []),
+    config.host,
+  ];
+  const child: ChildProcess = spawn("ssh", args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  let stderr = "";
+  child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-4000); });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once("spawn", resolve);
+      child.once("error", (error) => reject(error));
+    });
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`SSH tunnel exited before it became ready${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
+      if (await probePort(port)) {
+        return {
+          port,
+          close: async () => {
+            if (child.exitCode === null && child.signalCode === null) {
+              const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+              child.kill();
+              await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 2000))]);
+            }
+            await fs.rm(directory, { recursive: true, force: true });
+          },
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`SSH tunnel did not become ready${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
+  } catch (error) {
+    child.kill();
+    await fs.rm(directory, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("OpenSSH client tools (ssh and ssh-keyscan) are required for SSH tunnels.");
+    throw error;
+  }
+}
+
 export class DynamoDbAdapter implements DatabaseAdapter {
   readonly engine = "dynamodb" as const;
   private client: DynamoDBClient | null = null;
+  private tunnel: OpenSshTunnel | null = null;
 
   async connect(c: ConnectionConfig) {
     const credentials =
@@ -69,9 +173,33 @@ export class DynamoDbAdapter implements DatabaseAdapter {
           : c.auth === "local"
             ? { accessKeyId: "local", secretAccessKey: "local" }
             : undefined; // "default": AWS credential chain (env vars, SSO, IAM role)
-    const client = new DynamoDBClient({ region: c.region, endpoint: c.endpoint || undefined, credentials });
-    await client.send(new ListTablesCommand({ Limit: 1 })); // connection test; throws on bad creds/endpoint
-    this.client = client;
+    let endpoint = c.endpoint || undefined;
+    if (c.ssh) {
+      const tunnel = await openSshTunnel(c.ssh);
+      this.tunnel = tunnel;
+      endpoint = `${c.ssh.tls ? "https" : "http"}://127.0.0.1:${tunnel.port}`;
+    }
+    let client: DynamoDBClient | null = null;
+    try {
+      const httpsAgent = c.tlsCaCertificate || c.ssh?.tls
+        ? new https.Agent({
+            ca: c.tlsCaCertificate || undefined,
+            servername: c.ssh?.tls ? c.ssh.tlsServerName : undefined,
+            rejectUnauthorized: true,
+          })
+        : undefined;
+      client = new DynamoDBClient({
+        region: c.region, endpoint, credentials,
+        ...(httpsAgent ? { requestHandler: new NodeHttpHandler({ httpsAgent }) } : {}),
+      });
+      await client.send(new ListTablesCommand({ Limit: 1 })); // connection test; throws on bad creds/endpoint
+      this.client = client;
+    } catch (error) {
+      client?.destroy();
+      await this.tunnel?.close();
+      this.tunnel = null;
+      throw error;
+    }
   }
 
   private get db() {
@@ -262,5 +390,7 @@ export class DynamoDbAdapter implements DatabaseAdapter {
   async disconnect() {
     this.client?.destroy();
     this.client = null;
+    await this.tunnel?.close();
+    this.tunnel = null;
   }
 }

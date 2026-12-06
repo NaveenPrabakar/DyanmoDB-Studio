@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Plus, Pencil, Trash2, ChevronsDown, Table, Braces, Download, Upload } from "lucide-react";
+import { Play, Plus, Pencil, Trash2, ChevronsDown, Table, Braces, Download, Upload, ListTree, FileText } from "lucide-react";
 import type { ExportSource, Item, ItemsRequest } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { useTableDetails } from "../../hooks/useTableDetails";
-import { DataGrid } from "./DataGrid";
+import { ResultViewer, type ResultView } from "./ResultViewer";
 import { ItemEditor } from "./ItemEditor";
 import { ExportDialog } from "../transfer/ExportDialog";
 import { ImportDialog } from "../transfer/ImportDialog";
@@ -39,7 +39,7 @@ export function ItemsPanel({ table }: { table: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [lastKey, setLastKey] = useState<Item | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [view, setView] = useState<"grid" | "json">("grid");
+  const [view, setView] = useState<ResultView>("table");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportSrc, setExportSrc] = useState<ExportSource | null>(null);
@@ -130,8 +130,8 @@ export function ItemsPanel({ table }: { table: string }) {
             <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[25, 50, 100, 500].map((n) => <option key={n}>{n}</option>)}</select>
           </label>
           <div className="ml-auto flex overflow-hidden rounded-sm border border-border">
-            {([["grid", Table], ["json", Braces]] as const).map(([v, Icon]) => (
-              <button key={v} title={v === "grid" ? "Grid view" : "JSON view"} onClick={() => setView(v)} className={`px-2 py-1 ${view === v ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Icon size={13} /></button>
+            {([["table", Table], ["json", Braces], ["tree", ListTree], ["documents", FileText]] as const).map(([v, Icon]) => (
+              <button key={v} title={`${v[0].toUpperCase()}${v.slice(1)} view`} aria-label={`${v} result view`} onClick={() => setView(v)} className={`px-2 py-1 ${view === v ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Icon size={13} /></button>
             ))}
           </div>
         </div>
@@ -145,9 +145,7 @@ export function ItemsPanel({ table }: { table: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto bg-panel">
-        {view === "grid"
-          ? <DataGrid items={items} keyNames={keyNames} selected={selected} onSelect={setSelected} onOpen={(i) => setEditor({ item: items[i], isNew: false })} />
-          : <pre className="p-3 font-mono text-[12px]">{JSON.stringify(items, null, 2)}</pre>}
+        <ResultViewer view={view} items={items} keyNames={keyNames} selected={selected} onSelect={setSelected} onOpen={(i) => setEditor({ item: items[i], isNew: false })} />
       </div>
 
       <div className="flex items-center justify-between border-t border-border bg-raised px-2 py-1">

@@ -40,6 +40,7 @@ interface AppState {
   refreshTables: () => Promise<void>;
   loadSaved: () => Promise<void>;
   saveConn: (config: ConnectionConfig) => Promise<string | null>;
+  duplicateConn: (id: string, newId: string, name: string) => Promise<string | null>;
   removeSaved: (id: string) => Promise<void>;
   connect: (config: ConnectionConfig, remember?: boolean) => Promise<string | null>; // error message, or null on success
   disconnect: () => Promise<void>;
@@ -126,6 +127,12 @@ export const useApp = create<AppState>((set, get) => ({
   },
   saveConn: async (config) => {
     const res = await studio.saveConnection(config);
+    if (!res.ok) return res.error;
+    set({ saved: res.data.connections, canStoreSecrets: res.data.canStoreSecrets });
+    return null;
+  },
+  duplicateConn: async (id, newId, name) => {
+    const res = await studio.duplicateConnection(id, newId, name);
     if (!res.ok) return res.error;
     set({ saved: res.data.connections, canStoreSecrets: res.data.canStoreSecrets });
     return null;

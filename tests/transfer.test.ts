@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as T from "../apps/desktop/core/transfer";
+import { decodeBsonDocument, encodeBsonDocument, encodePartiqlInsert, parsePartiqlInsert } from "../apps/desktop/core/transfer-formats";
 import { DynamoDbAdapter } from "../packages/dynamodb-adapter/src/index";
 
 let pass = 0, fail = 0;
@@ -11,13 +12,14 @@ const waitDone = async (id: string) => { for (;;) { const j = T.getJob(id); if (
 
 // ---------- fake adapter: 2,500 items paged 1000 at a time ----------
 const N = 2500;
-const all = Array.from({ length: N }, (_, i) => ({ id: `id${i}`, name: i % 100 === 0 ? 'He said "hi", ok\nnew line' : `n${i}`, ...(i === 7 ? { extra: { a: 1 }, tags: { $set: ["x", "y"] } } : {}) }));
+const all = Array.from({ length: N }, (_, i) => ({ id: `id${i}`, name: i % 100 === 0 ? 'He said "hi", ok\nnew line' : `n${i}`, ...(i === 7 ? { extra: { a: 1 }, tags: { $set: ["x", "y"] }, payload: { $binary: "AAEC" } } : {}) }));
 let delay = 0;
 const fake: any = {
   async queryItems(r: any) { await sleep(delay); const from = r.startKey ? Number(String(r.startKey.id).slice(2)) + 1 : 0; const items = all.slice(from, from + r.limit); const end = from + items.length; return { items, lastKey: end < N ? { id: `id${end - 1}` } : null, count: items.length, scannedCount: items.length, consumedCapacity: 1, ms: 1 }; },
   async executeStatement(r: any) { await sleep(delay); const from = r.nextToken ? Number(r.nextToken) : 0; const items = all.slice(from, from + r.limit); const end = from + items.length; return { items, nextToken: end < N ? String(end) : null, ms: 1, consumedCapacity: 1 }; },
 };
 const src = { kind: "query" as const, request: { table: "t", mode: "scan" as const } };
+const tmp = (name: string, content: string) => { const p = path.join(os.tmpdir(), name); fs.writeFileSync(p, content); return T.registerLocalFile(p).uploadId; };
 const exportTo = async (format: any, extra: any = {}, source: any = src) => { const j = T.startExport(fake, { source, format, name: "My Table!", ...extra }); const done = await waitDone(j.id); return { done, file: done.state === "done" ? T.exportFile(j.id) : null }; };
 
 // ---------- export ----------
@@ -38,13 +40,54 @@ const exportTo = async (format: any, extra: any = {}, source: any = src) => { co
   const { file } = await exportTo("csv");
   const text = fs.readFileSync(file!.path, "utf8");
   const header = text.split("\r\n")[0];
-  ok("csv: header is the union of all attributes", header === "id,name,extra,tags", header);
+  ok("csv: header is the union of all attributes", header === "id,name,extra,tags,payload", header);
   ok("csv: quotes/commas/newlines escaped", text.includes('"He said ""hi"", ok\nnew line"'));
   ok("csv: nested value becomes JSON text", text.includes('"{""a"":1}"'));
 }
 {
   const { done } = await exportTo("jsonl", { maxRows: 1500 });
   ok("maxRows stops at exactly 1500", done.rows === 1500, String(done.rows));
+}
+{
+  const { done, file } = await exportTo("bson");
+  const data = fs.readFileSync(file!.path);
+  const first = decodeBsonDocument(data);
+  ok("bson: streams concatenated documents for all rows", done.rows === N && first.item.id === "id0", `${done.rows}/${first.item.id}`);
+  let offset = 0, special: Record<string, unknown> = {};
+  for (let i = 0; i <= 7; i++) { const document = decodeBsonDocument(data, offset); offset = document.next; special = document.item; }
+  ok("bson: preserves set tags and binary values", JSON.stringify(special.tags) === '{"$set":["x","y"]}' && (special.payload as any).$binary === "AAEC");
+}
+{
+  const statement = encodePartiqlInsert("odd table", { id: "1", text: "it's quoted\n", tags: { $set: ["a", "b"] }, nested: [true, null, 2] });
+  const item = parsePartiqlInsert(statement, "odd table");
+  ok("PartiQL export/import round-trips strings, maps, lists, and sets", item.text === "it's quoted\n" && JSON.stringify(item.tags) === '{"$set":["a","b"]}' && JSON.stringify(item.nested) === '[true,null,2]');
+  let rejected = false;
+  try { parsePartiqlInsert(statement, "another-table"); } catch { rejected = true; }
+  ok("PartiQL import rejects statements targeting another table", rejected);
+}
+{
+  const stmt = encodePartiqlInsert("t", { id: "partiql-1", note: "safe import" });
+  const upload = tmp("partiql.sql", stmt);
+  const preview = await T.previewImport(upload, ["id"], "t");
+  const executed: string[] = [];
+  const adapter: any = { async executeStatement(r: any) { executed.push(r.statement); return { items: [], nextToken: null, ms: 1 }; } };
+  const done = await waitDone(T.startImport(adapter, "t", ["id"], upload).id);
+  ok("PartiQL import previews and executes only validated INSERT statements", preview.format === "sql" && preview.invalid === 0 && done.rows === 1 && executed[0] === stmt);
+}
+{
+  const binary = encodeBsonDocument({ id: "binary-1", payload: { $binary: "AAEC" } });
+  const bsonPath = path.join(os.tmpdir(), "items.bson");
+  fs.writeFileSync(bsonPath, binary);
+  const upload = T.registerLocalFile(bsonPath).uploadId;
+  const preview = await T.previewImport(upload, ["id"]);
+  ok("bson: preview restores DynamoDB binary tags", preview.format === "bson" && preview.sample[0].payload && (preview.sample[0].payload as any).$binary === "AAEC");
+}
+{
+  let nested: any = { id: "deep" };
+  for (let i = 0; i < 66; i++) nested = { child: nested };
+  let rejected = false;
+  try { decodeBsonDocument(encodeBsonDocument(nested)); } catch (e) { rejected = /nesting exceeds/.test((e as Error).message); }
+  ok("bson: rejects excessive nested documents", rejected);
 }
 {
   const { done } = await exportTo("jsonl", {}, { kind: "statement", statement: "SELECT * FROM t" });
@@ -61,7 +104,6 @@ const exportTo = async (format: any, extra: any = {}, source: any = src) => { co
 }
 
 // ---------- import: parsing ----------
-const tmp = (name: string, content: string) => { const p = path.join(os.tmpdir(), name); fs.writeFileSync(p, content); return T.registerLocalFile(p).uploadId; };
 const keys = ["id"];
 {
   const nasty = [
