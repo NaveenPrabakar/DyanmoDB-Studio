@@ -1,4 +1,4 @@
-import { CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, SearchVectorsCommand } from "@aws-sdk/client-dynamodb";
+import { CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, SearchVectorsCommand, DescribeContinuousBackupsCommand, ListBackupsCommand, UpdateContinuousBackupsCommand, CreateBackupCommand, DeleteBackupCommand, RestoreTableFromBackupCommand, RestoreTableToPointInTimeCommand } from "@aws-sdk/client-dynamodb";
 import { DynamoDbAdapter } from "../packages/dynamodb-adapter/src/index";
 import { registerAdapter } from "../packages/database-core/src/index";
 import { studioService } from "../apps/desktop/core/service";
@@ -110,6 +110,47 @@ function mk(tableDesc: any = {}, ttl: any = { TimeToLiveStatus: "DISABLED" }) {
   ok("deleteGsi / deletionProtection / deleteTable send the right commands", u1.GlobalSecondaryIndexUpdates[0].Delete.IndexName === "g1" && u2.DeletionProtectionEnabled === true && find(DeleteTableCommand)[0].TableName === "T");
 }
 {
+  const { a, sent, find } = mk();
+  (a as any).client = { send: async (command: any) => {
+    sent.push(command);
+    if (command instanceof DescribeContinuousBackupsCommand) return { ContinuousBackupsDescription: {
+      ContinuousBackupsStatus: "ENABLED",
+      PointInTimeRecoveryDescription: {
+        PointInTimeRecoveryStatus: "ENABLED",
+        EarliestRestorableDateTime: new Date("2026-01-01T00:00:00.000Z"),
+        LatestRestorableDateTime: new Date("2026-01-02T00:00:00.000Z"),
+      },
+    } };
+    if (command instanceof ListBackupsCommand) return command.input.ExclusiveStartBackupArn ? { BackupSummaries: [] } : {
+      BackupSummaries: [{ BackupArn: "arn:backup:one", BackupName: "snapshot", BackupStatus: "AVAILABLE", BackupCreationDateTime: new Date("2026-01-01T12:00:00.000Z"), BackupSizeBytes: 1234 }],
+      LastEvaluatedBackupArn: "arn:backup:cursor",
+    };
+    return {};
+  } };
+  const status = await a.getRecoveryStatus("T");
+  const backups = await a.listBackups("T");
+  await a.updatePointInTimeRecovery("T", true);
+  await a.createBackup("T", "snapshot");
+  await a.deleteBackup("arn:backup:one");
+  await a.restoreBackup("arn:backup:one", "T-restored");
+  await a.restorePointInTime("T", "T-pitr", new Date("2026-01-01T15:00:00.000Z"));
+  const update = find(UpdateContinuousBackupsCommand)[0];
+  const backup = find(CreateBackupCommand)[0];
+  const deleteBackup = find(DeleteBackupCommand)[0];
+  const restore = find(RestoreTableFromBackupCommand)[0];
+  const pitrRestore = find(RestoreTableToPointInTimeCommand)[0];
+  ok("recovery status and backups map AWS metadata to serializable values",
+    status.pointInTimeRecoveryStatus === "ENABLED" && status.latestRestorableDateTime === "2026-01-02T00:00:00.000Z" &&
+    backups[0].backupName === "snapshot" && backups[0].sizeBytes === 1234 && find(ListBackupsCommand).length === 2, J({ status, backups }));
+  ok("PITR and backup commands use expected table/backup and target values",
+    update.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled === true &&
+    backup.TableName === "T" && backup.BackupName === "snapshot" &&
+    deleteBackup.BackupArn === "arn:backup:one" &&
+    restore.BackupArn === "arn:backup:one" && restore.TargetTableName === "T-restored" &&
+    pitrRestore.SourceTableName === "T" && pitrRestore.TargetTableName === "T-pitr" &&
+    pitrRestore.RestoreDateTime.toISOString() === "2026-01-01T15:00:00.000Z", J({ update, backup, restore, pitrRestore }));
+}
+{
   const desc = { TableArn: "arn:x", TableStatus: "ACTIVE", ItemCount: 5, TableSizeBytes: 9, BillingModeSummary: { BillingMode: "PROVISIONED" }, ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 2 },
     DeletionProtectionEnabled: true, StreamSpecification: { StreamEnabled: true, StreamViewType: "NEW_IMAGE" },
     KeySchema: [{ AttributeName: "id", KeyType: "HASH" }], AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }, { AttributeName: "e", AttributeType: "S" }],
@@ -126,6 +167,13 @@ function mk(tableDesc: any = {}, ttl: any = { TimeToLiveStatus: "DISABLED" }) {
 // ---------- service guards (the schema switch) ----------
 const calls: string[] = [];
 const fakeAdapter: any = { engine: "dynamodb", connect: async () => {}, listTables: async () => ["T"], disconnect: async () => {},
+  getRecoveryStatus: async () => ({ pointInTimeRecoveryStatus: "ENABLED", earliestRestorableDateTime: "2026-01-01T00:00:00.000Z", latestRestorableDateTime: "2026-01-03T00:00:00.000Z" }),
+  listBackups: async () => [{ backupArn: "arn:backup:one", backupName: "backup", backupStatus: "AVAILABLE" }],
+  updatePointInTimeRecovery: async (_t: string, enabled: boolean) => { calls.push(`pitr:${enabled}`); },
+  createBackup: async (_t: string, name: string) => { calls.push(`backup:${name}`); },
+  deleteBackup: async (arn: string) => { calls.push(`backup-delete:${arn}`); },
+  restoreBackup: async (arn: string, target: string) => { calls.push(`restore:${arn}:${target}`); },
+  restorePointInTime: async (t: string, target: string, date: Date) => { calls.push(`pitr-restore:${t}:${target}:${date.toISOString()}`); },
   createTable: async (s: any) => { calls.push("create:" + s.name); }, alterTable: async (t: string, c: any) => { calls.push(`alter:${t}:${c.kind}`); }, deleteTable: async (t: string) => { calls.push("delete:" + t); } };
 registerAdapter("dynamodb", () => fakeAdapter);
 const conn = (extra: any) => ({ id: "1", name: "c", engine: "dynamodb", region: "us-east-1", auth: "default", ...extra });
@@ -153,6 +201,15 @@ r = await studioService.deleteTable("T", "t"); ok("delete table: wrong confirmat
 r = await studioService.deleteTable("T", "T"); ok("delete table: exact confirmation works", r.ok && calls.includes("delete:T"));
 r = await studioService.alterTable("T", { kind: "deleteGsi", indexName: "g1", confirmName: "nope" }); ok("delete index: wrong confirmation rejected", !r.ok && /Type the index name/.test(r.error), J(r));
 r = await studioService.alterTable("T", { kind: "deleteGsi", indexName: "g1", confirmName: "g1" }); ok("delete index: exact confirmation works", r.ok && calls.includes("alter:T:deleteGsi"));
+await studioService.openConnection(conn({ readOnly: false }) as any);
+r = await studioService.updatePointInTimeRecovery("T", true); ok("recovery changes still require the schema-management switch", !r.ok && /switched off/.test(r.error));
+await studioService.openConnection(conn({ readOnly: false, allowSchemaChanges: true }) as any);
+r = await studioService.createBackup("T", "daily-1"); ok("on-demand backup is allowed with schema management", r.ok && calls.includes("backup:daily-1"));
+r = await studioService.deleteBackup("T", "arn:backup:one"); ok("available backup can be deleted through the service", r.ok && calls.includes("backup-delete:arn:backup:one"));
+r = await studioService.restoreBackup("T", "arn:backup:one", "T-copy"); ok("available backup restores to a distinct table", r.ok && calls.includes("restore:arn:backup:one:T-copy"));
+r = await studioService.restoreBackup("T", "arn:backup:one", "T"); ok("restore refuses to overwrite the source table", !r.ok && /new table/.test(r.error));
+r = await studioService.restorePointInTime("T", "T-copy", "2026-01-02T00:00:00.000Z"); ok("PITR restore accepts a valid time and separate target", r.ok && calls.some((c) => c.startsWith("pitr-restore:T:T-copy:")));
+r = await studioService.restorePointInTime("T", "T-copy", "2025-12-31T23:59:59.000Z"); ok("PITR restore rejects a time outside the restorable window", !r.ok && /earlier/.test(r.error));
 
 const n0 = calls.length;
 for (const [label, bad] of [

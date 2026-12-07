@@ -298,7 +298,7 @@ export function ConnectionDialog() {
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={f.readOnly} onChange={(e) => setF({ ...f, readOnly: e.target.checked, allowSchemaChanges: e.target.checked ? false : f.allowSchemaChanges })} />
                 <span>Read-only <span className="text-muted">(adding, editing and deleting items is blocked)</span></span></label>
               <label className={`flex items-start gap-2 ${f.readOnly ? "opacity-50" : ""}`}><input type="checkbox" className="mt-0.5" disabled={f.readOnly} checked={f.allowSchemaChanges} onChange={(e) => setF({ ...f, allowSchemaChanges: e.target.checked })} />
-                <span>Allow schema changes <span className="text-muted">(create and delete tables and indexes, change capacity and TTL; needs read/write)</span></span></label>
+                <span>Allow schema changes <span className="text-muted">(manage tables, indexes, backups, and recovery; needs read/write)</span></span></label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />Remember this connection</label>
               {error && <div className="rounded-sm bg-danger/15 p-2 text-danger">{error}</div>}
               {notice && <div className="rounded-sm bg-ok/15 p-2 text-ok">{notice}</div>}

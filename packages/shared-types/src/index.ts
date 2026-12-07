@@ -70,6 +70,20 @@ export interface TableDetails {
   vectorIndexes: VectorIndexInfo[];
 }
 
+export interface PointInTimeRecoveryInfo {
+  continuousBackupsStatus?: string;
+  pointInTimeRecoveryStatus?: string;
+  earliestRestorableDateTime?: string;
+  latestRestorableDateTime?: string;
+}
+export interface TableBackup {
+  backupArn: string;
+  backupName?: string;
+  backupStatus?: string;
+  creationDateTime?: string;
+  sizeBytes?: number;
+}
+
 /** A stored connection as the UI sees it. Secrets never leave the main process / server. */
 export interface SavedConnection {
   id: string; name: string; engine: Engine; region: string; auth: AuthMethod;
@@ -139,7 +153,7 @@ export interface ExportRequest { source: ExportSource; format: ExportFormat; nam
 /** Export and import both run as background jobs; the UI polls this. */
 export interface JobStatus {
   id: string; kind: "export" | "import"; state: "running" | "done" | "error" | "cancelled";
-  rows: number; failed: number; bytes: number; capacity?: number;
+  rows: number; failed: number; bytes: number; scanned?: number; capacity?: number;
   note?: string; error?: string; fileName?: string; startedAt: number; endedAt?: number;
 }
 export interface UploadInfo { uploadId: string; name: string; size: number }
@@ -148,7 +162,8 @@ export interface ImportPreview { format: "json" | "jsonl" | "bson" | "sql"; samp
 export type OpKind =
   | "connection.open" | "connection.close" | "log.clear"
   | "item.put" | "item.delete" | "item.restore" | "statement.write" | "import"
-  | "schema.createTable" | "schema.alterTable" | "schema.deleteTable";
+  | "schema.createTable" | "schema.alterTable" | "schema.deleteTable"
+  | "schema.backup" | "schema.restore" | "schema.pitr";
 /** One line of the operation log: a record of something that changed data or schema. */
 export interface OpEntry {
   id: string; at: number;
@@ -165,6 +180,13 @@ export const IPC = {
   openConnection: "connection:open",
   closeConnection: "connection:close",
   describeTable: "table:describe",
+  getRecoveryStatus: "table:recovery-status",
+  listBackups: "table:backups",
+  updatePointInTimeRecovery: "table:pitr",
+  createBackup: "table:backup-create",
+  deleteBackup: "table:backup-delete",
+  restoreBackup: "table:backup-restore",
+  restorePointInTime: "table:pitr-restore",
   listTables: "table:list",
   queryItems: "items:query",
   searchVectors: "items:search-vectors",
@@ -199,6 +221,13 @@ export interface StudioApi {
   openConnection(config: ConnectionConfig): Promise<Result<{ summary: ConnectionSummary; tables: string[] }>>;
   closeConnection(): Promise<Result<null>>;
   describeTable(name: string): Promise<Result<TableDetails>>;
+  getRecoveryStatus(table: string): Promise<Result<PointInTimeRecoveryInfo>>;
+  listBackups(table: string): Promise<Result<TableBackup[]>>;
+  updatePointInTimeRecovery(table: string, enabled: boolean): Promise<Result<null>>;
+  createBackup(table: string, backupName: string): Promise<Result<null>>;
+  deleteBackup(table: string, backupArn: string): Promise<Result<null>>;
+  restoreBackup(table: string, backupArn: string, targetTable: string): Promise<Result<null>>;
+  restorePointInTime(table: string, targetTable: string, restoreDateTime: string): Promise<Result<null>>;
   listTables(): Promise<Result<string[]>>;
   queryItems(req: ItemsRequest): Promise<Result<ItemsPage>>;
   searchVectors(req: VectorSearchRequest): Promise<Result<VectorSearchResponse>>;

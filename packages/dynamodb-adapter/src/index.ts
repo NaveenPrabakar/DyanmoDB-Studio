@@ -1,4 +1,4 @@
-import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, ScanCommand, QueryCommand, SearchVectorsCommand, PutItemCommand, DeleteItemCommand, GetItemCommand, ExecuteStatementCommand, BatchWriteItemCommand, CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, type TableDescription, type UpdateTableCommandInput, type KeySchemaElement, type AttributeDefinition, type AttributeValue } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, ScanCommand, QueryCommand, SearchVectorsCommand, PutItemCommand, DeleteItemCommand, GetItemCommand, ExecuteStatementCommand, BatchWriteItemCommand, CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, DescribeContinuousBackupsCommand, ListBackupsCommand, UpdateContinuousBackupsCommand, CreateBackupCommand, DeleteBackupCommand, RestoreTableFromBackupCommand, RestoreTableToPointInTimeCommand, type TableDescription, type UpdateTableCommandInput, type KeySchemaElement, type AttributeDefinition, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { marshall, unmarshall } from "@aws-sdk/util-dynamodb";
 import { fromIni } from "@aws-sdk/credential-providers";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import https from "node:https";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
-import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const mapKeys = (keys: KeySchemaElement[] = [], defs: AttributeDefinition[] = []): KeySchemaEntry[] =>
   keys.map((k) => ({
@@ -253,6 +253,62 @@ export class DynamoDbAdapter implements DatabaseAdapter {
         vectorAttribute: i.VectorAttribute?.AttributeName,
       })),
     };
+  }
+
+  async getRecoveryStatus(table: string): Promise<PointInTimeRecoveryInfo> {
+    const result = await this.db.send(new DescribeContinuousBackupsCommand({ TableName: table }));
+    const continuous = result.ContinuousBackupsDescription;
+    const pointInTime = continuous?.PointInTimeRecoveryDescription;
+    return {
+      continuousBackupsStatus: continuous?.ContinuousBackupsStatus,
+      pointInTimeRecoveryStatus: pointInTime?.PointInTimeRecoveryStatus,
+      earliestRestorableDateTime: pointInTime?.EarliestRestorableDateTime?.toISOString(),
+      latestRestorableDateTime: pointInTime?.LatestRestorableDateTime?.toISOString(),
+    };
+  }
+
+  async listBackups(table: string): Promise<TableBackup[]> {
+    const backups: TableBackup[] = [];
+    let start: string | undefined;
+    do {
+      const result = await this.db.send(new ListBackupsCommand({ TableName: table, ExclusiveStartBackupArn: start }));
+      backups.push(...(result.BackupSummaries ?? []).flatMap((backup) => backup.BackupArn ? [{
+        backupArn: backup.BackupArn,
+        backupName: backup.BackupName,
+        backupStatus: backup.BackupStatus,
+        creationDateTime: backup.BackupCreationDateTime?.toISOString(),
+        sizeBytes: backup.BackupSizeBytes,
+      }] : []));
+      start = result.LastEvaluatedBackupArn;
+    } while (start);
+    return backups.sort((a, b) => (b.creationDateTime ?? "").localeCompare(a.creationDateTime ?? ""));
+  }
+
+  async updatePointInTimeRecovery(table: string, enabled: boolean) {
+    await this.db.send(new UpdateContinuousBackupsCommand({
+      TableName: table,
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: enabled },
+    }));
+  }
+
+  async createBackup(table: string, backupName: string) {
+    await this.db.send(new CreateBackupCommand({ TableName: table, BackupName: backupName }));
+  }
+
+  async deleteBackup(backupArn: string) {
+    await this.db.send(new DeleteBackupCommand({ BackupArn: backupArn }));
+  }
+
+  async restoreBackup(backupArn: string, targetTable: string) {
+    await this.db.send(new RestoreTableFromBackupCommand({ BackupArn: backupArn, TargetTableName: targetTable }));
+  }
+
+  async restorePointInTime(table: string, targetTable: string, restoreDateTime: Date) {
+    await this.db.send(new RestoreTableToPointInTimeCommand({
+      SourceTableName: table,
+      TargetTableName: targetTable,
+      RestoreDateTime: restoreDateTime,
+    }));
   }
 
   async createTable(spec: CreateTableSpec) {

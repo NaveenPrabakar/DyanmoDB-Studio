@@ -4,6 +4,7 @@ import type { EmbeddingModel, ExportSource, Item, ItemsRequest } from "@nosql-st
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { useTableDetails } from "../../hooks/useTableDetails";
+import { estimateReadCapacity } from "../../lib/readEstimate";
 import { ResultViewer, type ResultView } from "./ResultViewer";
 import { ItemEditor } from "./ItemEditor";
 import { ExportDialog } from "../transfer/ExportDialog";
@@ -55,6 +56,8 @@ export function ItemsPanel({ table }: { table: string }) {
   const [importing, setImporting] = useState(false);
   const [editor, setEditor] = useState<{ item: Item; isNew: boolean } | null>(null);
   const selectedVectorIndex = details?.vectorIndexes.find((index) => index.name === vectorIndexName);
+  const readTotals = useRef({ scanned: 0, capacity: 0 });
+  const readEstimate = estimateReadCapacity(details?.sizeBytes);
 
   // Everything about the request except paging; export reuses it to read all pages.
   const baseRequest = () => ({
@@ -69,7 +72,13 @@ export function ItemsPanel({ table }: { table: string }) {
     try { setError(null); setExportSrc({ kind: "query", request: baseRequest() }); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  async function run(more = false) {
+  async function run(more = false, manual = false) {
+    if (manual && mode === "scan") {
+      const estimate = readEstimate
+        ? `Rough whole-table baseline: ${readEstimate.toLocaleString()} RCU at eventual consistency, based on about ${details?.sizeBytes?.toLocaleString()} bytes.`
+        : "A table-size estimate is unavailable.";
+      if (!confirm(`This Scan reads evaluated items even when a filter hides them. Page size limits this request only; loading more keeps consuming read capacity.\n\n${estimate}\nDynamoDB rounds reads per item, so actual usage can be higher. Continue?`)) return;
+    }
     setBusy(true);
     setError(null);
     setVectorInfo(null);
@@ -106,7 +115,10 @@ export function ItemsPanel({ table }: { table: string }) {
       setItems((prev) => (more ? [...prev, ...res.data.items] : res.data.items));
       setLastKey(res.data.lastKey);
       if (!more) setSelected(null);
-      setStats(table, { rows: total, scanned: res.data.scannedCount, ms: res.data.ms, cu: res.data.consumedCapacity });
+      if (!more) readTotals.current = { scanned: 0, capacity: 0 };
+      readTotals.current.scanned += res.data.scannedCount;
+      readTotals.current.capacity += res.data.consumedCapacity ?? 0;
+      setStats(table, { rows: total, scanned: readTotals.current.scanned, ms: res.data.ms, cu: readTotals.current.capacity });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -147,7 +159,7 @@ export function ItemsPanel({ table }: { table: string }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-1.5 border-b border-border bg-bg/40 p-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <IconBtn icon={Play} label="Run" onClick={() => run()} disabled={busy} />
+          <IconBtn icon={Play} label="Run" onClick={() => run(false, true)} disabled={busy} />
           <IconBtn icon={Plus} label="Add" onClick={() => setEditor({ item: newTemplate(), isNew: true })} disabled={readOnly} />
           <IconBtn icon={Pencil} label={readOnly ? "View" : "Edit"} onClick={() => sel && setEditor({ item: sel, isNew: false })} disabled={!sel} />
           <IconBtn icon={Trash2} label="Delete" onClick={remove} disabled={readOnly || !sel} />
@@ -180,6 +192,13 @@ export function ItemsPanel({ table }: { table: string }) {
             ))}
           </div>}
         </div>
+        {mode === "scan" && (
+          <div className="rounded-sm bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-500">
+            A Scan reads evaluated items; filters do not reduce read capacity. Table size: {details?.sizeBytes == null ? "unknown" : `${(details.sizeBytes / 1024 / 1024).toFixed(1)} MB`}
+            {readEstimate != null && <> · rough baseline {readEstimate.toLocaleString()} RCU at eventual consistency</>}
+            {" "}· size and item count can be about 6 hours old; actual reads can be higher due to per-item rounding.
+          </div>
+        )}
         {mode === "vector" ? (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">

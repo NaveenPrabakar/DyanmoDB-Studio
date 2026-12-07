@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Download, X } from "lucide-react";
 import type { ExportFormat, ExportSource } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
+import { useTableDetails } from "../../hooks/useTableDetails";
+import { estimateReadCapacity } from "../../lib/readEstimate";
 import { fmtBytes, useJob } from "./useJob";
 
 const FORMATS: [ExportFormat, string][] = [
@@ -13,16 +15,24 @@ const FORMATS: [ExportFormat, string][] = [
 ];
 
 export function ExportDialog({ source, name, onClose }: { source: ExportSource; name: string; onClose: () => void }) {
+  const { data: tableDetails } = useTableDetails(source.kind === "query" ? source.request.table : null);
   const [format, setFormat] = useState<ExportFormat>("json");
   const [maxRows, setMaxRows] = useState("");
   const [saved, setSaved] = useState(false);
   const { job, error, setError, track, cancel, reset } = useJob();
   const running = job?.state === "running";
+  const scanEstimate = source.kind === "query" && source.request.mode === "scan" ? estimateReadCapacity(tableDetails?.sizeBytes) : null;
 
   async function start() {
     setError(null); setSaved(false);
     const n = maxRows.trim() ? Number(maxRows) : undefined;
     if (n !== undefined && (!Number.isInteger(n) || n < 1)) return setError("Max rows must be a whole number, or blank for everything.");
+    if (n === undefined) {
+      const estimate = scanEstimate
+        ? `Rough whole-table baseline: ${scanEstimate.toLocaleString()} RCU at eventual consistency.`
+        : "A reliable capacity estimate is unavailable for this export.";
+      if (!confirm(`This export reads every page until all matching rows are read. It can consume substantial read capacity.\n\n${estimate}\nFilters don't reduce capacity; table size may be stale and item-level rounding can increase actual usage. Continue?`)) return;
+    }
     const r = await studio.startExport({ source, format, name, maxRows: n });
     if (!r.ok) return setError(r.error);
     track(r.data.jobId);
@@ -43,8 +53,15 @@ export function ExportDialog({ source, name, onClose }: { source: ExportSource; 
         <div className="space-y-3 p-4">
           <div className="text-muted">
             {source.kind === "query" ? "Exports every item matching the current scan or query, across all pages." : "Exports every row this SELECT returns, across all pages."}{" "}
-            A large export reads a lot of data and uses read capacity.
+            A large export uses read capacity. Max rows caps exported results, not total items evaluated or capacity consumed.
           </div>
+          {source.kind === "query" && source.request.mode === "scan" && (
+            <div className="rounded-sm bg-amber-500/10 p-2 text-[12px] text-amber-500">
+              This export scans evaluated items; filters don't reduce reads. Approximate whole-table size: {tableDetails?.sizeBytes == null ? "unknown" : `${(tableDetails.sizeBytes / 1024 / 1024).toFixed(1)} MB`}
+              {scanEstimate != null && <> · rough baseline {scanEstimate.toLocaleString()} RCU at eventual consistency</>}
+              . AWS table statistics can be about 6 hours old; actual usage may be higher due to per-item rounding.
+            </div>
+          )}
           {format === "sql" && <div className="rounded-sm bg-amber-500/10 p-2 text-[12px] text-amber-500">PartiQL cannot represent DynamoDB binary attributes. This format exports INSERT statements for the selected table; unsupported values stop the export with an error.</div>}
           <div className="grid grid-cols-[1fr_130px] gap-3">
             <label><span className="text-muted">Format</span>
@@ -56,7 +73,7 @@ export function ExportDialog({ source, name, onClose }: { source: ExportSource; 
           {job && (
             <div className="space-y-1.5 rounded-sm border border-border bg-bg/40 p-3">
               <div>{job.state === "running" ? "Exporting…" : job.state === "done" ? "Export complete" : job.state === "cancelled" ? "Cancelled" : "Export failed"}
-                {" "}<span className="text-muted">{job.rows.toLocaleString()} rows · {fmtBytes(job.bytes)}{job.capacity ? ` · ${job.capacity.toFixed(1)} RCU` : ""}</span></div>
+                {" "}<span className="text-muted">{job.rows.toLocaleString()} rows · {fmtBytes(job.bytes)}{job.scanned != null && job.scanned > 0 ? ` · ${job.scanned.toLocaleString()} scanned` : ""}{job.capacity ? ` · ${job.capacity.toFixed(1)} RCU` : ""}</span></div>
               {running && <div className="h-1.5 overflow-hidden rounded-sm bg-border"><div className="h-full w-1/3 animate-pulse bg-accent" /></div>}
               {job.error && <div className="text-danger">{job.error}</div>}
             </div>

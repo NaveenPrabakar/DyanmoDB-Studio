@@ -46,7 +46,7 @@ function finish(job: Job, err?: unknown) {
 }
 const newJob = (kind: JobStatus["kind"], fileName?: string): Job => {
   ensureDir(); sweep();
-  const job: Job = { status: { id: crypto.randomUUID(), kind, state: "running", rows: 0, failed: 0, bytes: 0, capacity: 0, fileName, startedAt: Date.now() }, abort: new AbortController() };
+  const job: Job = { status: { id: crypto.randomUUID(), kind, state: "running", rows: 0, failed: 0, bytes: 0, scanned: 0, capacity: 0, fileName, startedAt: Date.now() }, abort: new AbortController() };
   jobs.set(job.status.id, job);
   return job;
 };
@@ -85,10 +85,13 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
       if (abort.signal.aborted) throw new Error(CANCELLED);
       let items: Item[]; let more: boolean; let cu = 0;
       if (req.source.kind === "query") {
-        const p = await adapter.queryItems({ ...req.source.request, limit: 1000, startKey });
+        const remaining = max - status.rows;
+        const p = await adapter.queryItems({ ...req.source.request, limit: Math.min(1000, remaining), startKey });
         items = p.items; startKey = p.lastKey ?? undefined; more = !!p.lastKey; cu = p.consumedCapacity ?? 0;
+        status.scanned = (status.scanned ?? 0) + p.scannedCount;
       } else {
-        const r = await adapter.executeStatement({ statement: req.source.statement, parameters: req.source.parameters, limit: 1000, nextToken: token });
+        const remaining = max - status.rows;
+        const r = await adapter.executeStatement({ statement: req.source.statement, parameters: req.source.parameters, limit: Math.min(1000, remaining), nextToken: token });
         items = r.items; token = r.nextToken ?? undefined; more = !!r.nextToken; cu = r.consumedCapacity ?? 0;
       }
       status.capacity = (status.capacity ?? 0) + cu;

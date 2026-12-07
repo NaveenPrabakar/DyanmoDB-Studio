@@ -28,7 +28,7 @@ const exportTo = async (format: any, extra: any = {}, source: any = src) => { co
   const lines = fs.readFileSync(file!.path, "utf8").trim().split("\n");
   ok("jsonl: all 2500 items across 3 pages", lines.length === N && done.rows === N, `${lines.length}/${done.rows}`);
   ok("jsonl: file name is sanitized", file!.fileName === "My_Table_.jsonl", file!.fileName);
-  ok("jsonl: capacity summed over pages", done.capacity === 3, String(done.capacity));
+  ok("jsonl: capacity and scanned items summed over pages", done.capacity === 3 && done.scanned === N, `${done.capacity} RCU / ${done.scanned} scanned`);
 }
 {
   const { file } = await exportTo("json");
@@ -46,7 +46,7 @@ const exportTo = async (format: any, extra: any = {}, source: any = src) => { co
 }
 {
   const { done } = await exportTo("jsonl", { maxRows: 1500 });
-  ok("maxRows stops at exactly 1500", done.rows === 1500, String(done.rows));
+  ok("maxRows stops at exactly 1500 and scan capacity is reported", done.rows === 1500 && done.scanned === 1500, `${done.rows} rows / ${done.scanned} scanned`);
 }
 {
   const { done, file } = await exportTo("bson");

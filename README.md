@@ -63,6 +63,10 @@ on the table's partition key; this is a best-effort warning, not a query validat
 statements and their parameter arrays. Page size is saved locally and
 applies to each request, not the total capacity used; using Load more issues additional requests. PartiQL result
 messages show the capacity units returned by DynamoDB when available. Write statements require confirmation.
+Table scans show a rough whole-table read-capacity baseline from DynamoDB's approximate table size and ask before
+each manually started scan. Filters do not reduce the capacity consumed, and the estimate can be low because reads
+are rounded per item. Exporting all pages requires a separate confirmation; Max rows limits exported results, not
+items evaluated or read capacity. Actual capacity is shown while the export runs.
 
 Saved queries appear in the Server Browser. Use **Save** in a query tab to name it and optionally assign a folder
 or favorite. Double-click a saved query to open it in a tab; parameter arrays are restored with it. Update saves
@@ -83,7 +87,8 @@ executes a query.
 - **Export** (Data tab, or any SELECT in a query tab): JSON, JSON Lines, CSV, BSON, or DynamoDB PartiQL INSERT script,
   all pages, optional max rows, progress
   and cancel. It streams through a temp file, so big tables don't fill memory. A full export reads every item and uses
-  read capacity. CSV is lossy by nature: nested values become JSON text and null is written as empty. BSON is a
+  read capacity. Unlimited exports require confirmation; Max rows limits output, not items scanned or capacity.
+  CSV is lossy by nature: nested values become JSON text and null is written as empty. BSON is a
   concatenated-document stream; DynamoDB binary attributes map to BSON binary and sets retain the Studio `$set` tag.
   PartiQL SQL cannot represent binary attributes or empty sets, so those exports fail with a format-specific error.
   Finished exports are kept in the temp folder for 6 hours (Docker: needs free disk space in the container).
@@ -94,8 +99,9 @@ executes a query.
   `MAX_UPLOAD_MB` (default 512).
 
 ## Table and index management
-Off by default. In File → Connections… turn Read-only off, then turn on **Allow schema changes** (it needs read/write,
-so read-only always wins). The toolbar badge then reads "Read / write + schema".
+Off by default. In File → Connections… turn Read-only off, then turn on **Allow schema changes** (it gates table,
+index, backup, and recovery management and needs read/write, so read-only always wins). The toolbar badge then reads
+"Read / write + schema".
 - **Create table**: the **+** next to Tables. Name, partition/sort key with types, on-demand or provisioned, deletion
   protection and any number of global secondary indexes. Add access patterns to check whether the planned table keys
   or indexes directly support each read, and review the live design preview before creating. This is a key-match
@@ -104,13 +110,19 @@ so read-only always wins). The toolbar badge then reads "Read / write + schema".
   typed by accident). Status shows CREATING and flips to ACTIVE by itself.
 - **Details tab**: edit capacity, TTL and deletion protection. Switching on-demand to provisioned also sets capacity
   on existing indexes, as DynamoDB requires.
+- **Backups & recovery**: inspect and enable/disable point-in-time recovery, create, list, and delete on-demand backups, and
+  restore either a backup or a selected restorable time into a new table. Restores never overwrite the source table.
+  These actions use the same **Allow schema changes** permission switch and may incur AWS backup/restore charges.
+  The AWS identity needs `dynamodb:DescribeContinuousBackups`, `dynamodb:ListBackups`,
+  `dynamodb:UpdateContinuousBackups`, `dynamodb:CreateBackup`, `dynamodb:DeleteBackup`, `dynamodb:RestoreTableFromBackup`, and
+  `dynamodb:RestoreTableToPointInTime` as applicable.
 - **Delete** a table (trash icon in the tree, or the Danger zone) or an index: you must type its exact name, and the
   server checks it again. Deletion protection on the table still applies.
 Local secondary indexes can only be defined at creation and aren't offered yet.
 
 ## Operation log
 Every change made through the app is recorded: item writes and deletes, PartiQL writes, imports (with counts),
-table and index changes, and connects. Open it from the clock icon in the toolbar or View → Operation Log.
+table and index changes, backup/recovery operations, and connects. Open it from the clock icon in the toolbar or View → Operation Log.
 - Filter by kind or failures, search, and click an entry for the details (statement text, key, before/after copies).
 - **Restore**: for a single-item write or delete the app copies the item first, so you can put the previous version back,
   or undo an item it created, with one click. It only works on a read/write connection to the same connection, and it
@@ -126,5 +138,5 @@ table and index changes, and connects. Open it from the clock icon in the toolba
   safeguards, verified TLS and SSH tunnels), table explorer, item explorer (scan/query/vector search, paging, table/JSON/tree/document
   views, add/edit/delete), PartiQL editor (completion, history, variables, saved/favorite queries and local access-path
   estimates), JSON/CSV/BSON/PartiQL export and import, table and index management with access-pattern design preview,
-  operation log with restore.
+  point-in-time recovery and on-demand backup/restore, scan/export cost guardrails, operation log with restore.
 - Next: a read-only Streams and triggers panel and Electron Forge packaging.

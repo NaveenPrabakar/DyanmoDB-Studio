@@ -9,6 +9,7 @@ const LABEL: Record<OpKind, string> = {
   "connection.open": "Connect", "connection.close": "Disconnect", "log.clear": "Log cleared",
   "item.put": "Write item", "item.delete": "Delete item", "item.restore": "Restore item", "statement.write": "PartiQL write", import: "Import",
   "schema.createTable": "Create table", "schema.alterTable": "Alter table", "schema.deleteTable": "Delete table",
+  "schema.backup": "Manage backup", "schema.restore": "Restore table", "schema.pitr": "Change PITR",
 };
 const GROUPS = [["all", "All"], ["data", "Data changes"], ["schema", "Schema changes"], ["import", "Imports"], ["connection", "Connections"], ["failed", "Failures"]] as const;
 type Group = (typeof GROUPS)[number][0];

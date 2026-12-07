@@ -140,7 +140,7 @@ const OpenAIEmbeddingResponseSchema = z.object({
 });
 
 let readOnly = true;
-let allowSchema = false; // create/delete tables and indexes, billing, TTL: its own switch, never implied by read/write
+let allowSchema = false; // table management, backups, recovery: its own switch, never implied by read/write
 let adapter: DatabaseAdapter | null = null; // the one active connection; credentials live only in this process
 
 const live = () => {
@@ -153,7 +153,7 @@ const writable = () => {
 };
 
 const schemaWritable = () => {
-  if (!allowSchema) throw new Error('Schema changes are switched off for this connection. Edit the connection and turn on "Allow schema changes" (it needs read/write access).');
+  if (!allowSchema) throw new Error('Table management is switched off for this connection. Edit the connection and turn on "Allow schema changes" (it needs read/write access).');
   return live();
 };
 
@@ -255,6 +255,94 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   describeTable: (name) =>
     wrap(async () => {
       return live().describeTable(z.string().min(1).parse(name));
+    }),
+
+  getRecoveryStatus: (table) =>
+    wrap(async () => live().getRecoveryStatus(z.string().min(1).parse(table))),
+
+  listBackups: (table) =>
+    wrap(async () => live().listBackups(z.string().min(1).parse(table))),
+
+  updatePointInTimeRecovery: (table, enabled) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const isEnabled = z.boolean().parse(enabled);
+      const a = schemaWritable();
+      await audited({
+        kind: "schema.pitr", table: t,
+        summary: `${isEnabled ? "Enabled" : "Disabled"} point-in-time recovery for ${t}`,
+        details: { enabled: isEnabled },
+      }, () => a.updatePointInTimeRecovery(t, isEnabled));
+      return null;
+    }),
+
+  createBackup: (table, backupName) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const name = z.string().trim().min(3).max(255).regex(/^[A-Za-z0-9_.-]+$/, "Backup names may contain only letters, numbers, underscores, periods, and hyphens.").parse(backupName);
+      const a = schemaWritable();
+      await audited({
+        kind: "schema.backup", table: t, summary: `Created on-demand backup ${name} for ${t}`,
+        details: { backupName: name },
+      }, () => a.createBackup(t, name));
+      return null;
+    }),
+
+  deleteBackup: (table, backupArn) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const arn = z.string().trim().min(1).parse(backupArn);
+      const a = schemaWritable();
+      const backup = (await a.listBackups(t)).find((candidate) => candidate.backupArn === arn);
+      if (!backup) throw new Error("That backup does not belong to this table or is no longer available.");
+      if (backup.backupStatus !== "AVAILABLE") throw new Error(`This backup is ${backup.backupStatus ?? "not available"} and cannot be deleted yet.`);
+      await audited({
+        kind: "schema.backup", table: t, summary: `Deleted on-demand backup ${backup.backupName ?? arn} from ${t}`,
+        details: { backupArn: arn, backupName: backup.backupName },
+      }, () => a.deleteBackup(arn));
+      return null;
+    }),
+
+  restoreBackup: (table, backupArn, targetTable) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const arn = z.string().trim().min(1).parse(backupArn);
+      const requestedTarget = z.string().trim().parse(targetTable);
+      if (requestedTarget === t) throw new Error("Restore to a new table name; restoring never overwrites the source table.");
+      const target = z.string().regex(NAME, "Target table names are 3-255 characters: letters, digits, _ . -").parse(requestedTarget);
+      const a = schemaWritable();
+      const backup = (await a.listBackups(t)).find((candidate) => candidate.backupArn === arn);
+      if (!backup) throw new Error("That backup does not belong to this table or is no longer available.");
+      if (backup.backupStatus !== "AVAILABLE") throw new Error(`This backup is ${backup.backupStatus ?? "not available"} and cannot be restored yet.`);
+      if ((await a.listTables()).includes(target)) throw new Error(`A table named "${target}" already exists. Restore requires a new table name.`);
+      await audited({
+        kind: "schema.restore", table: t, summary: `Started restore of ${t} backup to new table ${target}`,
+        details: { backupArn: arn, targetTable: target },
+      }, () => a.restoreBackup(arn, target));
+      return null;
+    }),
+
+  restorePointInTime: (table, targetTable, restoreDateTime) =>
+    wrap(async () => {
+      const t = z.string().min(1).parse(table);
+      const requestedTarget = z.string().trim().parse(targetTable);
+      if (requestedTarget === t) throw new Error("Restore to a new table name; restoring never overwrites the source table.");
+      const target = z.string().regex(NAME, "Target table names are 3-255 characters: letters, digits, _ . -").parse(requestedTarget);
+      const time = new Date(z.string().datetime({ offset: true }).parse(restoreDateTime));
+      const a = schemaWritable();
+      const recovery = await a.getRecoveryStatus(t);
+      if (recovery.pointInTimeRecoveryStatus !== "ENABLED") throw new Error("Point-in-time recovery is not enabled for this table.");
+      const earliest = recovery.earliestRestorableDateTime ? Date.parse(recovery.earliestRestorableDateTime) : NaN;
+      const latest = recovery.latestRestorableDateTime ? Date.parse(recovery.latestRestorableDateTime) : NaN;
+      if (!Number.isFinite(earliest) || !Number.isFinite(latest)) throw new Error("The table's restorable time window is not available yet.");
+      if (time.getTime() < earliest) throw new Error("The selected time is earlier than the table's earliest restorable time.");
+      if (time.getTime() > latest) throw new Error("The selected time is later than the table's latest restorable time.");
+      if ((await a.listTables()).includes(target)) throw new Error(`A table named "${target}" already exists. Restore requires a new table name.`);
+      await audited({
+        kind: "schema.restore", table: t, summary: `Started point-in-time restore of ${t} to new table ${target}`,
+        details: { targetTable: target, restoreDateTime: time.toISOString() },
+      }, () => a.restorePointInTime(t, target, time));
+      return null;
     }),
 
   listTables: () => wrap(async () => live().listTables()),

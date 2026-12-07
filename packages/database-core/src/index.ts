@@ -1,4 +1,4 @@
-import type { ConnectionConfig, CreateTableSpec, TableChange, Engine, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, Engine, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
@@ -6,6 +6,13 @@ export interface DatabaseAdapter {
   connect(config: ConnectionConfig): Promise<void>;
   listTables(): Promise<string[]>;
   describeTable(name: string): Promise<TableDetails>;
+  getRecoveryStatus(table: string): Promise<PointInTimeRecoveryInfo>;
+  listBackups(table: string): Promise<TableBackup[]>;
+  updatePointInTimeRecovery(table: string, enabled: boolean): Promise<void>;
+  createBackup(table: string, backupName: string): Promise<void>;
+  deleteBackup(backupArn: string): Promise<void>;
+  restoreBackup(backupArn: string, targetTable: string): Promise<void>;
+  restorePointInTime(table: string, targetTable: string, restoreDateTime: Date): Promise<void>;
   queryItems(req: ItemsRequest): Promise<ItemsPage>;
   searchVectors(req: VectorSearchRequest): Promise<VectorSearchResponse>;
   getItem(table: string, key: Item): Promise<Item | null>; // strongly consistent; null if there is no such item

@@ -12,6 +12,13 @@ export function registerIpc() {
   ipcMain.handle(IPC.openConnection, (_e, config: ConnectionConfig) => studioService.openConnection(config));
   ipcMain.handle(IPC.closeConnection, () => studioService.closeConnection());
   ipcMain.handle(IPC.describeTable, (_e, name: string) => studioService.describeTable(name));
+  ipcMain.handle(IPC.getRecoveryStatus, (_e, table: string) => studioService.getRecoveryStatus(table));
+  ipcMain.handle(IPC.listBackups, (_e, table: string) => studioService.listBackups(table));
+  ipcMain.handle(IPC.updatePointInTimeRecovery, (_e, table: string, enabled: boolean) => studioService.updatePointInTimeRecovery(table, enabled));
+  ipcMain.handle(IPC.createBackup, (_e, table: string, backupName: string) => studioService.createBackup(table, backupName));
+  ipcMain.handle(IPC.deleteBackup, (_e, table: string, backupArn: string) => studioService.deleteBackup(table, backupArn));
+  ipcMain.handle(IPC.restoreBackup, (_e, table: string, backupArn: string, targetTable: string) => studioService.restoreBackup(table, backupArn, targetTable));
+  ipcMain.handle(IPC.restorePointInTime, (_e, table: string, targetTable: string, restoreDateTime: string) => studioService.restorePointInTime(table, targetTable, restoreDateTime));
   ipcMain.handle(IPC.listOperations, (_e, limit?: number) => studioService.listOperations(limit));
   ipcMain.handle(IPC.restoreOperation, (_e, id: string) => studioService.restoreOperation(id));
   ipcMain.handle(IPC.clearOperations, () => studioService.clearOperations());

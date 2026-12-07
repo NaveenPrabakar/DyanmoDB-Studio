@@ -7,6 +7,7 @@ import { btn, btnDanger } from "../../components/Modal";
 import { BillingDialog } from "./BillingDialog";
 import { TtlDialog } from "./TtlDialog";
 import { DeleteTableDialog } from "./DeleteTableDialog";
+import { RecoveryPanel } from "./RecoveryPanel";
 
 const fmtBytes = (n?: number) => (n == null ? "—" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const fmtKey = (k?: { name: string; attrType?: string }) => (k ? `${k.name} (${k.attrType ?? "?"})` : "—");
@@ -15,7 +16,7 @@ export function DetailsPanel({ table, details: d }: { table: string; details: Ta
   const allow = useApp((s) => s.connection?.allowSchemaChanges ?? false);
   const [dialog, setDialog] = useState<"billing" | "ttl" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const why = 'Turn on "Allow schema changes" for this connection to edit this.';
+  const why = 'Turn on "Allow schema changes" for this connection to manage tables and recovery.';
 
   const Edit = ({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) => (
     <button onClick={onClick} disabled={!allow || disabled} title={allow ? undefined : why} className={`${btn} !py-0.5 text-[12px]`}>{label}</button>
@@ -47,6 +48,8 @@ export function DetailsPanel({ table, details: d }: { table: string; details: Ta
         <Row k="Size">{fmtBytes(d.sizeBytes)}</Row>
         {d.arn && <Row k="ARN"><span className="break-all font-mono text-[12px]">{d.arn}</span></Row>}
       </dl>
+
+      <RecoveryPanel table={table} allow={allow} />
 
       <div className="border border-danger/40 p-3">
         <div className="mb-1 font-medium text-danger">Danger zone</div>
