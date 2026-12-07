@@ -27,7 +27,7 @@ function TreeNode({ label, value, depth = 0 }: { label: string; value: unknown; 
   );
 }
 
-function DocumentTabs({ items, keyNames }: { items: Item[]; keyNames: string[] }) {
+function DocumentTabs({ items, keyNames, scores }: { items: Item[]; keyNames: string[]; scores?: number[] }) {
   const [active, setActive] = useState(0);
   const index = Math.min(active, Math.max(items.length - 1, 0));
   const label = (item: Item, i: number) => {
@@ -41,24 +41,25 @@ function DocumentTabs({ items, keyNames }: { items: Item[]; keyNames: string[] }
         {items.map((item, i) => (
           <button key={i} role="tab" aria-selected={index === i} onClick={() => setActive(i)}
             className={`max-w-[260px] shrink-0 truncate border-r border-border px-3 py-1 text-[12px] ${index === i ? "bg-panel text-accent" : "hover:bg-border/40"}`}>
-            {label(item, i)}
+            {label(item, i)}{scores ? ` · score ${scores[i]}` : ""}
           </button>
         ))}
       </div>
       <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-2">
+        {scores && <div className="mb-2 text-[12px] text-muted">Score: {scores[index]}</div>}
         <TreeNode label="document" value={items[index]} />
       </div>
     </div>
   );
 }
 
-export function ResultViewer({ view, items, keyNames, selected, onSelect, onOpen }: {
-  view: ResultView; items: Item[]; keyNames: string[]; selected: number | null;
+export function ResultViewer({ view, items, keyNames, scores, selected, onSelect, onOpen }: {
+  view: ResultView; items: Item[]; keyNames: string[]; scores?: number[]; selected: number | null;
   onSelect: (index: number) => void; onOpen: (index: number) => void;
 }) {
-  if (view === "table") return <DataGrid items={items} keyNames={keyNames} selected={selected} onSelect={onSelect} onOpen={onOpen} />;
-  if (view === "json") return <pre className="p-3 font-mono text-[12px]">{JSON.stringify(items, null, 2)}</pre>;
-  if (view === "documents") return <DocumentTabs items={items} keyNames={keyNames} />;
+  if (view === "table") return <DataGrid items={items} keyNames={keyNames} scores={scores} selected={selected} onSelect={onSelect} onOpen={onOpen} />;
+  if (view === "json") return <pre className="p-3 font-mono text-[12px]">{JSON.stringify(scores ? items.map((item, i) => ({ score: scores[i], item })) : items, null, 2)}</pre>;
+  if (view === "documents") return <DocumentTabs items={items} keyNames={keyNames} scores={scores} />;
   if (!items.length) return <div className="grid h-full place-items-center text-muted">No items</div>;
-  return <div className="p-2"><TreeNode label="results" value={items} /></div>;
+  return <div className="p-2"><TreeNode label="results" value={scores ? items.map((item, i) => ({ score: scores[i], item })) : items} /></div>;
 }

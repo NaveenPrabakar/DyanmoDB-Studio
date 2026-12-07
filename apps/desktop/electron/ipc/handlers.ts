@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { BrowserWindow, dialog, ipcMain } from "electron";
-import { IPC, type ConnectionConfig, type Item, type ItemsRequest, type CreateTableSpec, type ExportRequest, type TableChange, type Result, type StatementRequest, type UploadInfo, type SaveQueryInput } from "@nosql-studio/shared-types";
+import { IPC, type ConnectionConfig, type Item, type ItemsRequest, type CreateTableSpec, type ExportRequest, type TableChange, type Result, type StatementRequest, type UploadInfo, type SaveQueryInput, type VectorSearchRequest, type EmbeddingRequest } from "@nosql-studio/shared-types";
 import { studioService } from "../../core/service";
 import { exportFile, registerLocalFile } from "../../core/transfer";
 
@@ -44,6 +44,8 @@ export function registerIpc() {
   ipcMain.handle(IPC.deleteQuery, (_e, id: string) => studioService.deleteQuery(id));
   ipcMain.handle(IPC.listTables, () => studioService.listTables());
   ipcMain.handle(IPC.queryItems, (_e, req: ItemsRequest) => studioService.queryItems(req));
+  ipcMain.handle(IPC.searchVectors, (_e, req: VectorSearchRequest) => studioService.searchVectors(req));
+  ipcMain.handle(IPC.createEmbedding, (_e, req: EmbeddingRequest) => studioService.createEmbedding(req));
   ipcMain.handle(IPC.putItem, (_e, table: string, item: Item) => studioService.putItem(table, item));
   ipcMain.handle(IPC.deleteItem, (_e, table: string, key: Item) => studioService.deleteItem(table, key));
 }

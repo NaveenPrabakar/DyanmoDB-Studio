@@ -1,4 +1,4 @@
-import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, ScanCommand, QueryCommand, PutItemCommand, DeleteItemCommand, GetItemCommand, ExecuteStatementCommand, BatchWriteItemCommand, CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, type TableDescription, type UpdateTableCommandInput, type KeySchemaElement, type AttributeDefinition, type AttributeValue } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, ScanCommand, QueryCommand, SearchVectorsCommand, PutItemCommand, DeleteItemCommand, GetItemCommand, ExecuteStatementCommand, BatchWriteItemCommand, CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, type TableDescription, type UpdateTableCommandInput, type KeySchemaElement, type AttributeDefinition, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { marshall, unmarshall } from "@aws-sdk/util-dynamodb";
 import { fromIni } from "@aws-sdk/credential-providers";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import https from "node:https";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
-import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, TableChange, StatementRequest, StatementResult, TableDetails } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const mapKeys = (keys: KeySchemaElement[] = [], defs: AttributeDefinition[] = []): KeySchemaEntry[] =>
   keys.map((k) => ({
@@ -244,6 +244,14 @@ export class DynamoDbAdapter implements DatabaseAdapter {
         ...(t.GlobalSecondaryIndexes ?? []).map((i) => ({ name: i.IndexName!, kind: "GSI" as const, keys: mapKeys(i.KeySchema, defs), projection: i.Projection?.ProjectionType, status: i.IndexStatus, backfilling: i.Backfilling })),
         ...(t.LocalSecondaryIndexes ?? []).map((i) => ({ name: i.IndexName!, kind: "LSI" as const, keys: mapKeys(i.KeySchema, defs), projection: i.Projection?.ProjectionType })),
       ],
+      vectorIndexes: (t.VectorIndexes ?? []).map((i) => ({
+        name: i.IndexName!,
+        dimensions: i.Dimensions!,
+        distanceFunction: i.DistanceFunction!,
+        status: i.IndexStatus,
+        backfilling: i.Backfilling,
+        vectorAttribute: i.VectorAttribute?.AttributeName,
+      })),
     };
   }
 
@@ -327,6 +335,26 @@ export class DynamoDbAdapter implements DatabaseAdapter {
       count: out.Count ?? 0,
       scannedCount: out.ScannedCount ?? 0,
       consumedCapacity: out.ConsumedCapacity?.CapacityUnits,
+      ms: Date.now() - t0,
+    };
+  }
+
+  async searchVectors(r: VectorSearchRequest): Promise<VectorSearchResponse> {
+    const t0 = Date.now();
+    const out = await this.db.send(new SearchVectorsCommand({
+      TableName: r.table,
+      IndexName: r.indexName,
+      SearchVector: r.vector.map((value) => ({ N: String(value) })),
+      TopK: r.topK,
+      ReturnConsumedCapacity: "TOTAL",
+    }));
+    const results = (out.SearchResults ?? []).map(({ Item: item, Score: score }) => {
+      if (!item || typeof score !== "number") throw new Error("DynamoDB returned a vector-search result without an item or score.");
+      return { item: toPlain(item), score };
+    });
+    return {
+      results,
+      vectorSearchRequestBytes: out.ConsumedCapacity?.VectorSearchRequestBytes,
       ms: Date.now() - t0,
     };
   }

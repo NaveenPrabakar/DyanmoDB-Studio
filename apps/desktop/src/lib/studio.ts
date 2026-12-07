@@ -58,6 +58,8 @@ const httpStudio: StudioApi = {
   deleteQuery: (id) => post("/api/queries/delete", { id }),
   listTables: () => post("/api/table/list"),
   queryItems: (req) => post("/api/items/query", req),
+  searchVectors: (req) => post("/api/items/search-vectors", req),
+  createEmbedding: (req) => post("/api/ai/embeddings", req),
   putItem: (table, item) => post("/api/items/put", { table, item }),
   deleteItem: (table, key) => post("/api/items/delete", { table, key }),
 };

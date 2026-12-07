@@ -29,6 +29,8 @@ const api: StudioApi = {
   deleteQuery: (id) => ipcRenderer.invoke(IPC.deleteQuery, id),
   listTables: () => ipcRenderer.invoke(IPC.listTables),
   queryItems: (req) => ipcRenderer.invoke(IPC.queryItems, req),
+  searchVectors: (req) => ipcRenderer.invoke(IPC.searchVectors, req),
+  createEmbedding: (req) => ipcRenderer.invoke(IPC.createEmbedding, req),
   putItem: (table, item) => ipcRenderer.invoke(IPC.putItem, table, item),
   deleteItem: (table, key) => ipcRenderer.invoke(IPC.deleteItem, table, key),
 };

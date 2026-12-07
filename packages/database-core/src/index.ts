@@ -1,4 +1,4 @@
-import type { ConnectionConfig, CreateTableSpec, TableChange, Engine, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, CreateTableSpec, TableChange, Engine, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
@@ -7,6 +7,7 @@ export interface DatabaseAdapter {
   listTables(): Promise<string[]>;
   describeTable(name: string): Promise<TableDetails>;
   queryItems(req: ItemsRequest): Promise<ItemsPage>;
+  searchVectors(req: VectorSearchRequest): Promise<VectorSearchResponse>;
   getItem(table: string, key: Item): Promise<Item | null>; // strongly consistent; null if there is no such item
   putItem(table: string, item: Item): Promise<void>;
   deleteItem(table: string, key: Item): Promise<void>;

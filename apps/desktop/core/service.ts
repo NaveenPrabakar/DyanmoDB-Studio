@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ConnectionConfig, Item, CreateTableSpec, ExportRequest, JobStatus, ItemsRequest, TableChange, Result, StatementRequest, StudioApi } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, Item, CreateTableSpec, ExportRequest, JobStatus, ItemsRequest, TableChange, Result, StatementRequest, StudioApi, VectorSearchRequest, EmbeddingRequest } from "@nosql-studio/shared-types";
 import * as transfer from "./transfer";
 import { appendOp, clearOps, getOp, listOps, type NewOp } from "./oplog";
 import { canStoreSecrets, deleteSaved, duplicateSaved, listSaved, saveConnection, withStoredSecrets } from "./connections";
@@ -122,6 +122,21 @@ const ItemsRequestSchema = z.object({
   limit: z.number().int().min(1).max(1000),
   startKey: ItemSchema.optional(),
   forward: z.boolean().optional(),
+});
+const VectorSearchRequestSchema = z.object({
+  table: z.string().trim().min(1, "Choose a table"),
+  indexName: z.string().trim().min(3).max(255).regex(/^[a-zA-Z0-9_.-]+$/, "Enter a valid vector index name"),
+  vector: z.array(z.number().finite()).min(1).max(4096),
+  topK: z.number().int().min(1).max(100),
+});
+const EmbeddingRequestSchema = z.object({
+  text: z.string().trim().min(1, "Enter text to embed").max(32_000, "Text is too long to embed"),
+  model: z.enum(["text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002"]),
+  dimensions: z.number().int().min(1).max(3072),
+});
+const OpenAIEmbeddingResponseSchema = z.object({
+  data: z.array(z.object({ embedding: z.array(z.number().finite()) })).optional(),
+  error: z.object({ message: z.string() }).optional(),
 });
 
 let readOnly = true;
@@ -359,6 +374,41 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       const req = ItemsRequestSchema.parse(raw) as ItemsRequest;
       if (req.mode === "query" && !req.keyCondition?.trim()) throw new Error("Query mode needs a key condition, e.g. userId = :id");
       return live().queryItems(req);
+    }),
+  searchVectors: (raw) =>
+    wrap(async () => {
+      const req = VectorSearchRequestSchema.parse(raw) as VectorSearchRequest;
+      return live().searchVectors(req);
+    }),
+  createEmbedding: (raw) =>
+    wrap(async () => {
+      const req = EmbeddingRequestSchema.parse(raw) as EmbeddingRequest;
+      if (req.model === "text-embedding-ada-002" && req.dimensions !== 1536) {
+        throw new Error("text-embedding-ada-002 always returns 1536 dimensions.");
+      }
+      if (req.model === "text-embedding-3-small" && req.dimensions > 1536) {
+        throw new Error("text-embedding-3-small supports up to 1536 dimensions; choose text-embedding-3-large for this index.");
+      }
+      const apiKey = process.env.OPENAI_API_KEY?.trim();
+      if (!apiKey) throw new Error("OPENAI_API_KEY is not configured on the app server.");
+      const response = await fetch("https://api.openai.com/v1/embeddings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: req.model,
+          input: req.text,
+          ...(req.model === "text-embedding-ada-002" ? {} : { dimensions: req.dimensions }),
+        }),
+      });
+      const payload: unknown = await response.json();
+      const parsed = OpenAIEmbeddingResponseSchema.safeParse(payload);
+      if (!response.ok) {
+        throw new Error(parsed.success ? parsed.data.error?.message ?? `OpenAI embeddings request failed (HTTP ${response.status}).` : `OpenAI embeddings request failed (HTTP ${response.status}).`);
+      }
+      if (!parsed.success || !parsed.data.data?.[0]) throw new Error("OpenAI returned an invalid embedding response.");
+      const vector = parsed.data.data[0].embedding;
+      if (vector.length !== req.dimensions) throw new Error(`OpenAI returned ${vector.length} dimensions; the selected vector index requires ${req.dimensions}.`);
+      return { vector };
     }),
 
   putItem: (table, item) =>

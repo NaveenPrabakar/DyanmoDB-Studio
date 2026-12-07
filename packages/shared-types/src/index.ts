@@ -52,6 +52,7 @@ export type TableChange =
 
 export interface KeySchemaEntry { name: string; type: "HASH" | "RANGE"; attrType?: string }
 export interface IndexInfo { name: string; kind: "GSI" | "LSI"; keys: KeySchemaEntry[]; projection?: string; status?: string; backfilling?: boolean }
+export interface VectorIndexInfo { name: string; dimensions: number; distanceFunction: string; status?: string; backfilling?: boolean; vectorAttribute?: string }
 export interface TableDetails {
   name: string;
   status?: string;
@@ -66,6 +67,7 @@ export interface TableDetails {
   attributes: KeyDef[]; // every key attribute the table or its indexes declare, with its type
   keys: KeySchemaEntry[];
   indexes: IndexInfo[];
+  vectorIndexes: VectorIndexInfo[];
 }
 
 /** A stored connection as the UI sees it. Secrets never leave the main process / server. */
@@ -118,6 +120,13 @@ export interface ItemsRequest {
 }
 export interface ItemsPage { items: Item[]; lastKey: Item | null; count: number; scannedCount: number; consumedCapacity?: number; ms: number }
 
+export interface VectorSearchRequest { table: string; indexName: string; vector: number[]; topK: number }
+export interface VectorSearchResult { item: Item; score: number }
+export interface VectorSearchResponse { results: VectorSearchResult[]; vectorSearchRequestBytes?: number; ms: number }
+export type EmbeddingModel = "text-embedding-3-small" | "text-embedding-3-large" | "text-embedding-ada-002";
+export interface EmbeddingRequest { text: string; model: EmbeddingModel; dimensions: number }
+export interface EmbeddingResponse { vector: number[] }
+
 export interface StatementRequest { statement: string; parameters?: unknown[]; limit?: number; nextToken?: string }
 export interface StatementResult { items: Item[]; nextToken: string | null; ms: number; consumedCapacity?: number }
 
@@ -158,6 +167,8 @@ export const IPC = {
   describeTable: "table:describe",
   listTables: "table:list",
   queryItems: "items:query",
+  searchVectors: "items:search-vectors",
+  createEmbedding: "ai:create-embedding",
   putItem: "items:put",
   deleteItem: "items:delete",
   listOperations: "ops:list",
@@ -190,6 +201,8 @@ export interface StudioApi {
   describeTable(name: string): Promise<Result<TableDetails>>;
   listTables(): Promise<Result<string[]>>;
   queryItems(req: ItemsRequest): Promise<Result<ItemsPage>>;
+  searchVectors(req: VectorSearchRequest): Promise<Result<VectorSearchResponse>>;
+  createEmbedding(req: EmbeddingRequest): Promise<Result<EmbeddingResponse>>;
   putItem(table: string, item: Item): Promise<Result<null>>;
   deleteItem(table: string, key: Item): Promise<Result<null>>;
   listOperations(limit?: number): Promise<Result<OpList>>;

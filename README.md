@@ -39,6 +39,14 @@ Docker, mount an identity file read-only and use its container path, or explicit
 Try it without AWS: run DynamoDB Local (`docker run -p 8000:8000 amazon/dynamodb-local`), then pick
 "DynamoDB Local" in the connect dialog.
 
+### DynamoDB vector search
+In a table's **Data** tab, choose **Vector search** and select an active vector index. Enter text to generate a
+query embedding with OpenAI, or paste a JSON numeric vector directly; then set **Top K** (1-100). Index names and
+dimensions are loaded from `DescribeTable`. Text is sent to OpenAI using the backend's `OPENAI_API_KEY`. Choose the
+same embedding model used to build the index; the selected index dimension is requested from OpenAI automatically.
+Results are returned in DynamoDB similarity order with the index's score shown separately from each item. The
+connected AWS identity needs permission to call `dynamodb:SearchVectors`.
+
 ## Architecture
 - AWS code runs in the privileged backend (Electron main process or Docker server). The UI uses a typed API through
   Electron's preload bridge or the web server; saved credentials are never read back into the UI.
@@ -115,7 +123,7 @@ table and index changes, and connects. Open it from the clock icon in the toolba
 
 ## Status
 - Done: shell, secure IPC, themes, saved connection profiles (encrypted keys, duplicate/import/export, environment
-  safeguards, verified TLS and SSH tunnels), table explorer, item explorer (scan/query, paging, table/JSON/tree/document
+  safeguards, verified TLS and SSH tunnels), table explorer, item explorer (scan/query/vector search, paging, table/JSON/tree/document
   views, add/edit/delete), PartiQL editor (completion, history, variables, saved/favorite queries and local access-path
   estimates), JSON/CSV/BSON/PartiQL export and import, table and index management with access-pattern design preview,
   operation log with restore.

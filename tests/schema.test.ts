@@ -1,4 +1,4 @@
-import { CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand } from "@aws-sdk/client-dynamodb";
+import { CreateTableCommand, UpdateTableCommand, DeleteTableCommand, DescribeTableCommand, DescribeTimeToLiveCommand, UpdateTimeToLiveCommand, SearchVectorsCommand } from "@aws-sdk/client-dynamodb";
 import { DynamoDbAdapter } from "../packages/dynamodb-adapter/src/index";
 import { registerAdapter } from "../packages/database-core/src/index";
 import { studioService } from "../apps/desktop/core/service";
@@ -21,6 +21,23 @@ function mk(tableDesc: any = {}, ttl: any = { TimeToLiveStatus: "DISABLED" }) {
   } };
   const find = <T,>(k: new (...a: any[]) => T) => sent.filter((c) => c instanceof k).map((c: any) => c.input);
   return { a: a as DynamoDbAdapter, sent, find };
+}
+{
+  const { a, sent, find } = mk();
+  (a as any).client = { send: async (command: any) => {
+    sent.push(command);
+    return {
+      SearchResults: [{ Item: { paperId: { S: "paper-1" } }, Score: 0.125 }],
+      ConsumedCapacity: { VectorSearchRequestBytes: 512 },
+    };
+  } };
+  const result = await a.searchVectors({ table: "Papers", indexName: "VectorIndex", vector: [0.12, 0.85], topK: 5 });
+  const request = find(SearchVectorsCommand)[0];
+  ok("vector search sends the embedding/index/topK and returns ranked item scores",
+    request.TableName === "Papers" && request.IndexName === "VectorIndex" && request.TopK === 5 &&
+    J(request.SearchVector) === J([{ N: "0.12" }, { N: "0.85" }]) &&
+    result.results[0].item.paperId === "paper-1" && result.results[0].score === 0.125 &&
+    result.vectorSearchRequestBytes === 512, J({ request, result }));
 }
 {
   const { a, find } = mk();
@@ -96,10 +113,12 @@ function mk(tableDesc: any = {}, ttl: any = { TimeToLiveStatus: "DISABLED" }) {
   const desc = { TableArn: "arn:x", TableStatus: "ACTIVE", ItemCount: 5, TableSizeBytes: 9, BillingModeSummary: { BillingMode: "PROVISIONED" }, ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 2 },
     DeletionProtectionEnabled: true, StreamSpecification: { StreamEnabled: true, StreamViewType: "NEW_IMAGE" },
     KeySchema: [{ AttributeName: "id", KeyType: "HASH" }], AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }, { AttributeName: "e", AttributeType: "S" }],
-    GlobalSecondaryIndexes: [{ IndexName: "g", KeySchema: [{ AttributeName: "e", KeyType: "HASH" }], Projection: { ProjectionType: "ALL" }, IndexStatus: "CREATING", Backfilling: true }] };
+    GlobalSecondaryIndexes: [{ IndexName: "g", KeySchema: [{ AttributeName: "e", KeyType: "HASH" }], Projection: { ProjectionType: "ALL" }, IndexStatus: "CREATING", Backfilling: true }],
+    VectorIndexes: [{ IndexName: "by-embedding", Dimensions: 1536, DistanceFunction: "COSINE", IndexStatus: "ACTIVE", VectorAttribute: { AttributeName: "embedding" } }] };
   const d = await mk(desc, { TimeToLiveStatus: "ENABLED", AttributeName: "exp" }).a.describeTable("T");
   ok("describe: capacity, protection, streams, ttl, attributes", d.provisioned?.read === 3 && d.deletionProtection === true && d.streams?.viewType === "NEW_IMAGE" && d.ttl?.enabled === true && d.ttl.attribute === "exp" && d.attributes.length === 2, J(d));
   ok("describe: GSI status + backfilling", d.indexes[0].status === "CREATING" && d.indexes[0].backfilling === true);
+  ok("describe: vector index name, dimensions, metric and attribute", d.vectorIndexes[0].name === "by-embedding" && d.vectorIndexes[0].dimensions === 1536 && d.vectorIndexes[0].distanceFunction === "COSINE" && d.vectorIndexes[0].vectorAttribute === "embedding");
   const d2 = await mk(desc, "denied").a.describeTable("T");
   ok("describe: survives missing DescribeTimeToLive permission", d2.ttl === undefined && d2.name === "T");
 }
