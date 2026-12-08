@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620">
+  <rect width="1100" height="620" fill="#111827"/>
+  <text x="550" y="48" fill="#f8fafc" font-family="Arial" font-size="28" font-weight="700" text-anchor="middle">NoSQL Studio - System Architecture</text>
+
+  <rect x="70" y="100" rx="16" width="250" height="120" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/>
+  <text x="195" y="145" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">React UI</text>
+  <text x="195" y="180" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Table and item browser</text>
+  <text x="195" y="203" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">PartiQL, export, AI</text>
+
+  <rect x="425" y="100" rx="16" width="250" height="120" fill="#1e293b" stroke="#a78bfa" stroke-width="3"/>
+  <text x="550" y="145" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Privileged Backend</text>
+  <text x="550" y="180" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Express server or Electron main</text>
+  <text x="550" y="203" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Auth, guards, operation log</text>
+
+  <rect x="780" y="100" rx="16" width="250" height="120" fill="#1e293b" stroke="#34d399" stroke-width="3"/>
+  <text x="905" y="145" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">DynamoDB Adapter</text>
+  <text x="905" y="180" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">AWS SDK operations</text>
+  <text x="905" y="203" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Transfer and vector search</text>
+
+  <path d="M320 160 H425" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+  <text x="372" y="145" fill="#cbd5e1" font-family="Arial" font-size="13" text-anchor="middle">IPC / HTTP</text>
+  <path d="M675 160 H780" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="780" y="300" rx="16" width="250" height="120" fill="#1e293b" stroke="#fb7185" stroke-width="3"/>
+  <text x="905" y="345" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">DynamoDB</text>
+  <text x="905" y="380" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">AWS or DynamoDB Local</text>
+  <text x="905" y="403" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Tables and items</text>
+  <path d="M905 220 V300" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="425" y="300" rx="16" width="250" height="120" fill="#1e293b" stroke="#fbbf24" stroke-width="3"/>
+  <text x="550" y="345" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Persistence</text>
+  <text x="550" y="380" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Connections and queries</text>
+  <text x="550" y="403" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Operation log and temp exports</text>
+  <path d="M550 220 V300" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="70" y="300" rx="16" width="250" height="120" fill="#1e293b" stroke="#f472b6" stroke-width="3"/>
+  <text x="195" y="345" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Secret Storage</text>
+  <text x="195" y="380" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Desktop: OS keychain</text>
+  <text x="195" y="403" fill="#cbd5e1" font-family="Arial" font-size="15" text-anchor="middle">Docker: AES-256-GCM</text>
+
+  <rect x="70" y="490" rx="12" width="960" height="76" fill="#172554" stroke="#60a5fa" stroke-width="2"/>
+  <text x="550" y="522" fill="#dbeafe" font-family="Arial" font-size="16" text-anchor="middle">Safety boundaries</text>
+  <text x="550" y="548" fill="#bfdbfe" font-family="Arial" font-size="15" text-anchor="middle">Read-only mode  •  Schema-change gate  •  Typed delete confirmations  •  Operation audit log  •  Production-write unlock</text>
+
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+</svg>

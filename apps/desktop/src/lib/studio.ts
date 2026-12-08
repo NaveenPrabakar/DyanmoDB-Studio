@@ -1,8 +1,14 @@
 import type { Result, StudioApi } from "@nosql-studio/shared-types";
+import { getWebAuthHeaders } from "./webAuth";
 
 const post = async <T>(url: string, body: unknown = {}): Promise<Result<T>> => {
   try {
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getWebAuthHeaders() },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) return { ok: false, error: "Authentication required" };
     return await res.json();
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -34,10 +40,22 @@ const httpStudio: StudioApi = {
   startImport: (uploadId, table) => post("/api/import/start", { uploadId, table }),
   // Web: the browser downloads the finished file straight from the server.
   saveExport: async (id) => {
-    const a = document.createElement("a");
-    a.href = `/api/export/${encodeURIComponent(id)}/download`;
-    a.click();
-    return { ok: true, data: { saved: true } };
+    try {
+      const res = await fetch(`/api/export/${encodeURIComponent(id)}/download`, { headers: getWebAuthHeaders() });
+      if (!res.ok) return { ok: false, error: await res.text() };
+      const blob = await res.blob();
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const name = disposition.match(/filename="([^"]+)"/)?.[1] ?? "export";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+      return { ok: true, data: { saved: true } };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
   },
   // Web: native file picker, then the file is streamed to the server.
   pickImportFile: () =>
@@ -50,7 +68,11 @@ const httpStudio: StudioApi = {
         const f = input.files?.[0];
         if (!f) return resolve({ ok: true, data: null });
         try {
-          const res = await fetch("/api/import/upload", { method: "POST", headers: { "x-file-name": encodeURIComponent(f.name), "content-type": "application/octet-stream" }, body: f });
+          const res = await fetch("/api/import/upload", {
+            method: "POST",
+            headers: { "x-file-name": encodeURIComponent(f.name), "content-type": "application/octet-stream", ...getWebAuthHeaders() },
+            body: f,
+          });
           resolve(await res.json());
         } catch (e) { resolve({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
       };

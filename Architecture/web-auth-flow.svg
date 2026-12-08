@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600">
+  <rect width="1000" height="600" fill="#111827"/>
+  <text x="500" y="48" fill="#f8fafc" font-family="Arial" font-size="28" font-weight="700" text-anchor="middle">Web Authentication and Request Flow</text>
+
+  <rect x="60" y="120" rx="16" width="220" height="150" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/>
+  <text x="170" y="170" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Browser</text>
+  <text x="170" y="205" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Unlock screen</text>
+  <text x="170" y="228" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Session-only token storage</text>
+  <text x="170" y="251" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">X-Studio-Auth header</text>
+
+  <rect x="390" y="120" rx="16" width="220" height="150" fill="#1e293b" stroke="#a78bfa" stroke-width="3"/>
+  <text x="500" y="170" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Express Server</text>
+  <text x="500" y="205" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Authentication check</text>
+  <text x="500" y="228" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Security headers</text>
+  <text x="500" y="251" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Rate limit and route guard</text>
+
+  <rect x="720" y="120" rx="16" width="220" height="150" fill="#1e293b" stroke="#34d399" stroke-width="3"/>
+  <text x="830" y="170" fill="#f8fafc" font-family="Arial" font-size="20" font-weight="700" text-anchor="middle">Studio Service</text>
+  <text x="830" y="205" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Read/write guardrails</text>
+  <text x="830" y="228" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">AWS operations</text>
+  <text x="830" y="251" fill="#cbd5e1" font-family="Arial" font-size="14" text-anchor="middle">Local persistence</text>
+
+  <path d="M280 175 H390" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+  <path d="M610 175 H720" stroke="#94a3b8" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="60" y="350" rx="16" width="880" height="170" fill="#172554" stroke="#60a5fa" stroke-width="2"/>
+  <text x="500" y="390" fill="#dbeafe" font-family="Arial" font-size="18" font-weight="700" text-anchor="middle">Validation Sequence</text>
+  <text x="500" y="426" fill="#bfdbfe" font-family="Arial" font-size="16" text-anchor="middle">1. GET /api/auth/check verifies the supplied token</text>
+  <text x="500" y="455" fill="#bfdbfe" font-family="Arial" font-size="16" text-anchor="middle">2. Valid token allows API requests; invalid or missing token returns 401</text>
+  <text x="500" y="484" fill="#bfdbfe" font-family="Arial" font-size="16" text-anchor="middle">3. POST requests are rate-limited; unexpected failures return a sanitized 500 response</text>
+
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+</svg>

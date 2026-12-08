@@ -14,6 +14,10 @@ docker compose up --build      # then open http://localhost:3000
 ```
 Credentials: set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in your shell or a `.env`
 file and choose "Default AWS credentials", or choose "AWS profile" to use `~/.aws` (mounted read-only).
+Set `STUDIO_AUTH_TOKEN` in `.env` for a deployment that is not only on the host loopback. It protects every `/api`
+route and prompts browser users for the token once per browser session. The token is not persisted to disk or
+included in saved connection data. Without the token, Docker remains suitable only for the documented localhost-only
+use case.
 SSO profiles work only while their cached login is fresh. The port is bound to localhost because the app has no login.
 To use DyanoPilot in Docker, set `OPENAI_API_KEY` and/or `GEMINI_API_KEY` in your Windows environment or a `.env`
 file; Compose passes them into the running server without baking them into the image. The server keeps both keys

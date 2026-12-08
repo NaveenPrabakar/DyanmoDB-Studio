@@ -11,6 +11,8 @@ services:
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Set this to protect the web UI/API. Session-only browser storage is used for the token.
+      STUDIO_AUTH_TOKEN: ${STUDIO_AUTH_TOKEN:-}
       # Saved connections are kept in the studio-data volume. Set a passphrase to also store access keys (encrypted).
       STUDIO_SECRET: ${STUDIO_SECRET:-}
     volumes:

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Check, Copy, Send, Sparkles } from "lucide-react";
 import { studio } from "../../lib/studio";
+import { getWebAuthHeaders } from "../../lib/webAuth";
 
 type Message = { role: "user" | "assistant"; content: string };
 type OpenAIResponse = {
@@ -160,7 +161,7 @@ export function DyanoPilot({ query, tables, connectionName, region, onApply }: P
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages, busy]);
   useEffect(() => {
     let active = true;
-    fetch("/api/ai/config")
+    fetch("/api/ai/config", { headers: getWebAuthHeaders() })
       .then(async (response) => response.ok ? response.json() as Promise<Partial<ProviderConfig>> : null)
       .then((data) => {
         if (!active || !data) return;
@@ -227,6 +228,7 @@ export function DyanoPilot({ query, tables, connectionName, region, onApply }: P
         headers: {
           "Content-Type": "application/json",
           ...(!serverConfigured ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
+          ...(serverConfigured ? getWebAuthHeaders() : {}),
         },
         body: JSON.stringify({
           ...(serverConfigured ? { provider } : {}),
