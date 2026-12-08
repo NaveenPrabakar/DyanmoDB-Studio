@@ -37,7 +37,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
     "concurrently": "^8.2.2",
-    "electron": "^31.0.0",
+    "electron": "31.7.7",
     "electron-builder": "^25.1.8",
     "esbuild": "^0.21.5",
     "postcss": "^8.4.39",
