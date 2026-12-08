@@ -7,7 +7,7 @@
     "dev": "concurrently -k -n ui,electron \"vite\" \"node scripts/build-electron.mjs --watch\" \"wait-on tcp:5173 dist-electron/main.cjs dist-electron/preload.cjs && electron .\"",
     "build": "vite build && node scripts/build-electron.mjs",
     "build:web": "vite build && node scripts/build-server.mjs",
-    "start:web": "node dist-server/server.cjs",
+    "package:win": "npm run build && electron-builder --win nsis",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -38,11 +38,28 @@
     "autoprefixer": "^10.4.19",
     "concurrently": "^8.2.2",
     "electron": "^31.0.0",
+    "electron-builder": "^25.1.8",
     "esbuild": "^0.21.5",
     "postcss": "^8.4.39",
     "tailwindcss": "^3.4.6",
     "typescript": "^5.5.3",
     "vite": "^5.3.4",
     "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.nosqlstudio.desktop",
+    "productName": "NoSQL Studio",
+    "directories": {
+      "output": "../../release"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

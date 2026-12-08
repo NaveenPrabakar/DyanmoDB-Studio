@@ -6,9 +6,13 @@ Desktop workbench for NoSQL databases. DynamoDB first.
 npm install
 npm run dev        # Vite + Electron
 npm run typecheck
+npm run package:win -w @nosql-studio/desktop # Windows installer in release/
 ```
 
-## Run in Docker (web mode)
+To build without Node installed locally, open **Actions → Build Windows installer → Run workflow** on GitHub.
+Download the generated `NoSQL-Studio-Windows-Installer` artifact from the completed run.
+
+## Run in Docker
 ```
 docker compose up --build      # then open http://localhost:3000
 ```
@@ -143,4 +147,4 @@ table and index changes, backup/recovery operations, and connects. Open it from 
   views, add/edit/delete), PartiQL editor (completion, history, variables, saved/favorite queries and local access-path
   estimates), JSON/CSV/BSON/PartiQL export and import, table and index management with access-pattern design preview,
   point-in-time recovery and on-demand backup/restore, scan/export cost guardrails, operation log with restore.
-- Next: a read-only Streams and triggers panel and Electron Forge packaging.
+- Next: a read-only Streams and triggers panel.
