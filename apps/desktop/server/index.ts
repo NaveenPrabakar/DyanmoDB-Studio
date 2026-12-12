@@ -7,7 +7,9 @@ import { exportFile, newUploadPath, registerUpload, startSweeper } from "../core
 import { configureOpLog } from "../core/oplog";
 import { configureConnectionStore, passphraseBox } from "../core/connections";
 import { configureQueryStore } from "../core/queries";
+import { loadServerConfig } from "./config";
 
+const config = loadServerConfig(process.env);
 // Saved connections live in DATA_DIR. Keys are only stored (AES-256-GCM) when STUDIO_SECRET is set.
 configureConnectionStore({ file: path.join(process.env.DATA_DIR ?? "./data", "connections.json"), box: passphraseBox(process.env.STUDIO_SECRET) });
 
@@ -58,8 +60,8 @@ const rateBuckets = new Map<string, RateBucket>();
 app.use("/api", (req, res, next) => {
   if (req.method !== "POST") return next();
   const now = Date.now();
-  const windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS ?? 60_000);
-  const limit = Number(process.env.RATE_LIMIT_MAX ?? 240);
+  const windowMs = config.rateLimitWindowMs;
+  const limit = config.rateLimitMax;
   for (const [bucketKey, stale] of rateBuckets) {
     if (now >= stale.resetAt) rateBuckets.delete(bucketKey);
   }
@@ -191,7 +193,7 @@ app.post("/api/import/start", route(async (req, res) => res.json(await studioSer
 app.post("/api/import/upload", route((req, res) => {
   const name = decodeURIComponent(String(req.headers["x-file-name"] ?? "upload.json"));
   const { uploadId, path: file } = newUploadPath();
-  const maxMb = Number(process.env.MAX_UPLOAD_MB ?? 512);
+  const maxMb = config.maxUploadMb;
   const ws = fs.createWriteStream(file);
   let size = 0, rejected = false;
   req.on("data", (c: Buffer) => {
@@ -232,6 +234,5 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ ok: false, error: "Internal server error" });
 });
 
-const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
-app.listen(port, host, () => console.log(`NoSQL Studio → http://${host}:${port}`));
+app.listen(config.port, host, () => console.log(`NoSQL Studio → http://${host}:${config.port}`));

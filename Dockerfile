@@ -15,7 +15,7 @@ COPY --from=build /app/apps/desktop/dist-server ./dist-server
 ENV HOST=0.0.0.0 PORT=3000 NODE_ENV=production DATA_DIR=/data
 RUN mkdir /data && chown node:node /data
 VOLUME /data
-EXPOSE 3000
+EXPOSE ${PORT}
 USER node
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:${PORT}/healthz || exit 1
 CMD ["node", "dist-server/server.cjs"]
