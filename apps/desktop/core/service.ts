@@ -217,8 +217,9 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       const config = withStoredSecrets(ConnectionSchema.parse(raw) as ConnectionConfig); // fills in stored keys when the UI sent none
       if (config.auth === "keys" && (!config.accessKeyId || !config.secretAccessKey)) throw new Error("Access key ID and secret access key are both required.");
       const who: Conn = { id: config.id, name: config.name, region: config.region };
+      let next: DatabaseAdapter | undefined;
       try {
-        const next = createAdapter(config.engine);
+        next = createAdapter(config.engine);
         await next.connect(config);
         const tables = await next.listTables();
         await adapter?.disconnect();
@@ -237,8 +238,18 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
           auth: config.ssh.auth, tls: config.ssh.tls, tlsServerName: config.ssh.tlsServerName,
         } : undefined, readOnly, allowSchemaChanges: allowSchema }, tables };
       } catch (e) {
-        record({ kind: "connection.open", summary: `Could not connect to ${config.name} (${config.region})`, ok: false, error: e instanceof Error ? e.message : String(e), details: { auth: config.auth } }, who);
-        throw e;
+        let failure = e;
+        if (next) {
+          try {
+            await next.disconnect();
+          } catch (cleanupError) {
+            const setupMessage = e instanceof Error ? e.message : String(e);
+            const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+            failure = new AggregateError([e, cleanupError], `Connection setup failed: ${setupMessage}; adapter cleanup failed: ${cleanupMessage}`);
+          }
+        }
+        record({ kind: "connection.open", summary: `Could not connect to ${config.name} (${config.region})`, ok: false, error: failure instanceof Error ? failure.message : String(failure), details: { auth: config.auth } }, who);
+        throw failure;
       }
     }),
 

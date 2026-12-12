@@ -73,6 +73,20 @@ r = await svc.openConnection(conn({ id: "c2", name: "broken" }) as any);
 ok("a failed connection attempt is logged with its error", !r.ok && last().ok === false && /ECONNREFUSED/.test(last().error ?? "") && last().connection.name === "broken");
 fake.connect = async () => {};
 await svc.openConnection(conn({ readOnly: false, allowSchemaChanges: true }) as any);
+let failedAdapterDisconnected = false;
+let activeAdapterDisconnects = 0;
+fake.disconnect = async () => { activeAdapterDisconnects++; };
+const activeAdapterDisconnectsBeforeFailure = activeAdapterDisconnects;
+registerAdapter("dynamodb", () => ({
+  ...fake,
+  connect: async () => {},
+  listTables: async () => { throw new Error("ListTables failed"); },
+  disconnect: async () => { failedAdapterDisconnected = true; },
+}));
+r = await svc.openConnection(conn({ id: "c3", name: "setup-failure" }) as any);
+ok("a newly connected adapter is disconnected when setup fails", !r.ok && failedAdapterDisconnected && /ListTables failed/.test(r.error ?? ""));
+ok("failed setup leaves the active adapter connected", activeAdapterDisconnects === activeAdapterDisconnectsBeforeFailure);
+registerAdapter("dynamodb", () => fake);
 
 // --- item put: new, then replace
 r = await svc.putItem("Users", { userId: "u1", name: "Ann" });
