@@ -103,6 +103,27 @@ const exportTo = async (format: any, extra: any = {}, source: any = src) => { co
   ok("cancelled export has no downloadable file", threw);
 }
 
+{
+  const j = T.startExport(fake, { source: src, format: "jsonl", name: "expiring", maxRows: 1 });
+  const done = await waitDone(j.id);
+  const file = T.exportFile(j.id);
+  T.sweepTransferRecords(done.endedAt! + 1000, 100);
+  let unknown = false;
+  try { T.getJob(j.id); } catch (e) { unknown = /expired/.test((e as Error).message); }
+  ok("finished jobs expire from memory after the retention period", unknown);
+  ok("expired exports remove their associated temporary file", !fs.existsSync(file.path));
+}
+{
+  const created = T.newUploadPath();
+  fs.writeFileSync(created.path, '{"id":"expired"}\n');
+  T.registerUpload(created.uploadId, created.path, "expired.jsonl", fs.statSync(created.path).size, true);
+  T.sweepTransferRecords(Date.now() + 1000, 100);
+  let unknown = false;
+  try { await T.previewImport(created.uploadId, ["id"]); } catch (e) { unknown = /not found/i.test((e as Error).message); }
+  ok("expired uploads expire from memory", unknown);
+  ok("expired uploads remove their temporary file", !fs.existsSync(created.path));
+}
+
 // ---------- import: parsing ----------
 const keys = ["id"];
 {

@@ -12,18 +12,54 @@ import { decodeBsonDocument, encodeBsonDocument, encodePartiqlInsert, parseParti
 // Exports and imports run as background jobs that stream through temp files, so big tables never sit in memory.
 const dir = path.join(os.tmpdir(), "nosql-studio");
 const ensureDir = () => fs.mkdirSync(dir, { recursive: true });
-const sweep = () => { // temp files older than 6 hours go away
-  try { for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (Date.now() - fs.statSync(p).mtimeMs > 6 * 3600_000) fs.rmSync(p, { force: true }); } } catch { /* nothing to sweep */ }
+const DEFAULT_RETENTION_MS = 6 * 3600_000;
+
+const transferRetentionMs = () => {
+  const ms = Number(process.env.TRANSFER_RETENTION_MS);
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const hours = Number(process.env.TRANSFER_RETENTION_HOURS);
+  if (Number.isFinite(hours) && hours > 0) return hours * 3600_000;
+  return DEFAULT_RETENTION_MS;
 };
 
-/** Finished exports are kept for downloading, then removed after 6 hours. */
-export const startSweeper = () => { ensureDir(); sweep(); setInterval(sweep, 30 * 60_000).unref(); };
-
 interface Job { status: JobStatus; abort: AbortController; file?: string; onDone?: (s: JobStatus) => void }
-interface Upload { path: string; name: string; size: number; temp: boolean }
+interface Upload { path: string; name: string; size: number; temp: boolean; createdAt: number }
 const jobs = new Map<string, Job>();
 const uploads = new Map<string, Upload>();
 const CANCELLED = "cancelled";
+
+/** Removes expired in-memory records and their temporary files alongside old disk files. */
+export const sweepTransferRecords = (now = Date.now(), retentionMs = transferRetentionMs()) => {
+  ensureDir();
+
+  for (const [id, job] of jobs) {
+    if (job.status.endedAt && now - job.status.endedAt >= retentionMs) {
+      if (job.file) fs.rmSync(job.file, { force: true });
+      jobs.delete(id);
+    }
+  }
+
+  for (const [id, upload] of uploads) {
+    if (now - upload.createdAt >= retentionMs) {
+      if (upload.temp) fs.rmSync(upload.path, { force: true });
+      uploads.delete(id);
+    }
+  }
+
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      const p = path.join(dir, f);
+      if (now - fs.statSync(p).mtimeMs >= retentionMs) fs.rmSync(p, { force: true });
+    }
+  } catch { /* nothing to sweep */ }
+};
+
+/** Finished exports and uploads expire after six hours by default. */
+export const startSweeper = () => {
+  ensureDir();
+  sweepTransferRecords();
+  setInterval(sweepTransferRecords, 30 * 60_000).unref();
+};
 
 // Destroying a stream with a write in flight emits 'error'. Unhandled, that would crash the whole process.
 const openOut = (file: string) => { const ws = fs.createWriteStream(file); ws.on("error", () => {}); return ws; };
@@ -45,7 +81,7 @@ function finish(job: Job, err?: unknown) {
   try { job.onDone?.({ ...s }); } catch { /* a failing hook must never break a job */ }
 }
 const newJob = (kind: JobStatus["kind"], fileName?: string): Job => {
-  ensureDir(); sweep();
+  ensureDir(); sweepTransferRecords();
   const job: Job = { status: { id: crypto.randomUUID(), kind, state: "running", rows: 0, failed: 0, bytes: 0, scanned: 0, capacity: 0, fileName, startedAt: Date.now() }, abort: new AbortController() };
   jobs.set(job.status.id, job);
   return job;
@@ -167,12 +203,12 @@ export function exportFile(jobId: string): { path: string; fileName: string } {
 
 // ---------------- import ----------------
 export function newUploadPath(): { uploadId: string; path: string } {
-  ensureDir(); sweep();
+  ensureDir(); sweepTransferRecords();
   const uploadId = crypto.randomUUID();
   return { uploadId, path: path.join(dir, `${uploadId}.upload`) };
 }
 export function registerUpload(uploadId: string, file: string, name: string, size: number, temp: boolean): UploadInfo {
-  uploads.set(uploadId, { path: file, name, size, temp });
+  uploads.set(uploadId, { path: file, name, size, temp, createdAt: Date.now() });
   return { uploadId, name, size };
 }
 export function registerLocalFile(file: string): UploadInfo { // desktop: the file stays where it is
@@ -291,11 +327,11 @@ export function startImport(adapter: DatabaseAdapter, table: string, keyNames: s
   const up = getUpload(uploadId);
   const job = newJob("import", up.name);
   job.onDone = onDone;
-  runImport(adapter, table, keyNames, up, job).catch((e) => finish(job, e));
+  runImport(adapter, table, keyNames, up, uploadId, job).catch((e) => finish(job, e));
   return { ...job.status };
 }
 
-async function runImport(adapter: DatabaseAdapter, table: string, keyNames: string[], up: Upload, job: Job) {
+async function runImport(adapter: DatabaseAdapter, table: string, keyNames: string[], up: Upload, uploadId: string, job: Job) {
   const { status, abort } = job;
   let batch: Item[] = [];
   const flush = async () => {
@@ -334,5 +370,6 @@ async function runImport(adapter: DatabaseAdapter, table: string, keyNames: stri
     finish(job, e);
   } finally {
     if (up.temp) fsp.rm(up.path, { force: true }).catch(() => {});
+    uploads.delete(uploadId);
   }
 }
