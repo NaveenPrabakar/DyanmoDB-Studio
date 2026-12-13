@@ -38,9 +38,9 @@ const initialBudget = 450 * 1024;
 console.log(`Initial JavaScript (gzip): ${(initialGzipBytes / 1024).toFixed(1)} KiB / ${initialBudget / 1024} KiB`);
 if (initialGzipBytes > initialBudget) throw new Error("Initial JavaScript exceeds the 450 KiB gzip budget.");
 
-const monacoChunk = Object.entries(manifest).find(([, chunk]) => chunk.file.includes("monaco-vendor"));
-if (!monacoChunk) throw new Error("The Monaco vendor chunk is missing.");
-if (initialFiles.has(monacoChunk[0])) throw new Error("Monaco must not be statically imported by the application entry.");
+const editorChunk = Object.entries(manifest).find(([, chunk]) => /\/SqlEditor-[^/]+\.js$/.test(chunk.file));
+if (!editorChunk) throw new Error("The SQL editor chunk is missing.");
+if (initialFiles.has(editorChunk[0])) throw new Error("The SQL editor must not be statically imported by the application entry.");
 
 const chunkBudget = 900 * 1024;
 for (const { file } of Object.values(manifest)) {

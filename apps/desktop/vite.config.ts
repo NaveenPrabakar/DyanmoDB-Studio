@@ -14,7 +14,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const modulePath = id.replace(/\\/g, "/");
-          if (modulePath.includes("/node_modules/monaco-editor/")) return "monaco-vendor";
           if (modulePath.includes("/node_modules/@aws-sdk/") ||
               modulePath.includes("/node_modules/@smithy/")) return "aws-vendor";
           if (modulePath.includes("/node_modules/react/") || modulePath.includes("/node_modules/react-dom/")) return "react-vendor";
