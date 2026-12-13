@@ -2,6 +2,14 @@
   "name": "nosql-studio",
   "private": true,
   "workspaces": ["apps/*", "packages/*"],
+  "engines": {
+    "node": ">=22"
+  },
+  "overrides": {
+    "glob": "14.0.6",
+    "minimatch": "11.0.8",
+    "tar": "8.0.2"
+  },
   "scripts": {
     "dev": "npm run dev -w @nosql-studio/desktop",
     "build": "npm run build -w @nosql-studio/desktop",
