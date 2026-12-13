@@ -1,4 +1,5 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -8,6 +9,7 @@ import { configureOpLog } from "../core/oplog";
 import { configureConnectionStore, passphraseBox } from "../core/connections";
 import { configureQueryStore } from "../core/queries";
 import { loadServerConfig } from "./config";
+import { createAuthFailureRateLimiter } from "./auth-rate-limit";
 import { fetchWithTimeout, ProviderTimeoutError } from "../core/provider-http";
 
 const config = loadServerConfig(process.env);
@@ -18,7 +20,6 @@ configureOpLog(path.join(process.env.DATA_DIR ?? "./data", "operations.jsonl"));
 configureQueryStore(path.join(process.env.DATA_DIR ?? "./data", "queries.json"));
 startSweeper();
 const app = express();
-app.use(express.json({ limit: "5mb" }));
 app.disable("x-powered-by");
 
 app.use((_req, res, next) => {
@@ -37,23 +38,34 @@ const authMatches = (candidate: string): boolean => {
   const expected = Buffer.from(configuredAuthToken);
   return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 };
-
-app.get("/api/auth/check", (req, res) => {
-  const candidate = String(req.headers["x-studio-auth"] ?? "");
-  if (!authMatches(candidate)) {
-    res.status(401).json({ ok: false, error: "Authentication required" });
-    return;
-  }
-  res.json({ ok: true, authRequired: Boolean(configuredAuthToken) });
-});
+const authFailureRateLimiter = createAuthFailureRateLimiter(config.authRateLimitMax, config.authRateLimitWindowMs);
 
 app.use("/api", (req, res, next) => {
-  if (req.path === "/auth/check") return next();
-  if (!authMatches(String(req.headers["x-studio-auth"] ?? ""))) {
+  const key = req.ip ?? "unknown";
+  const candidate = String(req.headers["x-studio-auth"] ?? "");
+  if (!authMatches(candidate)) {
+    const retryAfter = authFailureRateLimiter.recordFailure(key);
+    if (retryAfter !== undefined) {
+      res.setHeader("Retry-After", String(retryAfter));
+      res.status(429).json({ ok: false, error: "Too many authentication attempts. Try again later." });
+      return;
+    }
     res.status(401).json({ ok: false, error: "Authentication required" });
     return;
   }
+  authFailureRateLimiter.reset(key);
   next();
+});
+
+const authCheckRateLimiter = rateLimit({
+  windowMs: config.rateLimitWindowMs,
+  limit: config.rateLimitMax,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { ok: false, error: "Too many authentication checks. Try again later." },
+});
+app.get("/api/auth/check", authCheckRateLimiter, (_req, res) => {
+  res.json({ ok: true, authRequired: Boolean(configuredAuthToken) });
 });
 
 type RateBucket = { count: number; resetAt: number };
@@ -79,6 +91,8 @@ app.use("/api", (req, res, next) => {
   }
   next();
 });
+
+app.use(express.json({ limit: "5mb" }));
 
 const route = (
   handler: (req: express.Request, res: express.Response) => Promise<unknown> | unknown,

@@ -101,7 +101,9 @@ Then select **DynamoDB Local** in the connect dialog.
 | `STUDIO_SECRET` | Encrypts saved access keys |
 | `PORT` | Server port; default `3000`, range `1`–`65535` |
 | `RATE_LIMIT_WINDOW_MS` | API request-limit window in milliseconds; default `60000`, range `1`–`86400000` |
-| `RATE_LIMIT_MAX` | Maximum POST requests per window and client IP; default `240`, range `1`–`1000000` |
+| `RATE_LIMIT_MAX` | Maximum POST requests and auth checks per window and client IP; default `240`, range `1`–`1000000` |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | Failed authentication window in milliseconds; default `60000`, range `1`–`86400000` |
+| `AUTH_RATE_LIMIT_MAX` | Failed authentication attempts per window and client IP; default `5`, range `1`–`1000` |
 | `MAX_UPLOAD_MB` | Import upload limit; default `512`, range `1`–`10240` |
 
 Numeric settings are validated when the server starts. Invalid, fractional, or out-of-range values stop startup with an error naming the setting.

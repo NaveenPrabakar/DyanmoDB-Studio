@@ -18,7 +18,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     try {
       const response = await fetch("/api/auth/check", { headers: getWebAuthHeaders() });
       setAuthenticated(response.ok);
-      if (!response.ok) setError(response.status === 401 ? "Enter the server access token." : "Could not verify authentication.");
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get("Retry-After"));
+        setError(Number.isFinite(retryAfter) && retryAfter > 0
+          ? `Too many failed attempts. Try again in ${Math.ceil(retryAfter)} seconds.`
+          : "Too many failed attempts. Please wait before trying again.");
+      } else if (!response.ok) {
+        setError(response.status === 401 ? "Enter the server access token." : "Could not verify authentication.");
+      }
     } catch {
       setAuthenticated(false);
       setError("Could not reach the server.");
