@@ -7,6 +7,7 @@ import { deleteQuery, listQueries, saveQuery } from "./queries";
 import type { SaveQueryInput } from "@nosql-studio/shared-types";
 import { createAdapter, registerAdapter, type DatabaseAdapter } from "@nosql-studio/database-core";
 import { DynamoDbAdapter } from "@nosql-studio/dynamodb-adapter";
+import { fetchWithTimeout, getProviderTimeoutMs, ProviderTimeoutError } from "./provider-http";
 
 registerAdapter("dynamodb", () => new DynamoDbAdapter());
 
@@ -490,7 +491,9 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       }
       const apiKey = process.env.OPENAI_API_KEY?.trim();
       if (!apiKey) throw new Error("OPENAI_API_KEY is not configured on the app server.");
-      const response = await fetch("https://api.openai.com/v1/embeddings", {
+      let response: Response;
+      try {
+        response = await fetchWithTimeout("OpenAI embeddings", "https://api.openai.com/v1/embeddings", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
@@ -498,7 +501,11 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
           input: req.text,
           ...(req.model === "text-embedding-ada-002" ? {} : { dimensions: req.dimensions }),
         }),
-      });
+        }, getProviderTimeoutMs(process.env.AI_PROVIDER_TIMEOUT_MS));
+      } catch (error) {
+        if (error instanceof ProviderTimeoutError) throw new Error("OpenAI embeddings request timed out.");
+        throw new Error("OpenAI embeddings service is temporarily unavailable.");
+      }
       const payload: unknown = await response.json();
       const parsed = OpenAIEmbeddingResponseSchema.safeParse(payload);
       if (!response.ok) {

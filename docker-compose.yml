@@ -19,6 +19,7 @@ services:
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-240}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-512}
+      AI_PROVIDER_TIMEOUT_MS: ${AI_PROVIDER_TIMEOUT_MS:-30000}
     volumes:
       - ~/.aws:/home/node/.aws:ro # lets the "AWS profile" option use your existing profiles
       - studio-data:/data
