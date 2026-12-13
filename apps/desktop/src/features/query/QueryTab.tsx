@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Play, Eraser, ChevronsDown, Table, Braces, Download, Bookmark, ListTree, FileText, Sparkles } from "lucide-react";
 import type { ExportSource, Item } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { ResultViewer, type ResultView } from "../items/ResultViewer";
 import { ItemEditor } from "../items/ItemEditor";
-import { SqlEditor } from "./SqlEditor";
-import { ExportDialog } from "../transfer/ExportDialog";
-import { SaveQueryDialog } from "./SaveQueryDialog";
-import { DyanoPilot } from "./DyanoPilot";
 import { explainSelect, hasPartitionKeyEquality, statementTable, type QueryPlanHint } from "./safety";
+
+const SqlEditor = lazy(() => import("./SqlEditor").then(({ SqlEditor }) => ({ default: SqlEditor })));
+const ExportDialog = lazy(() => import("../transfer/ExportDialog").then(({ ExportDialog }) => ({ default: ExportDialog })));
+const SaveQueryDialog = lazy(() => import("./SaveQueryDialog").then(({ SaveQueryDialog }) => ({ default: SaveQueryDialog })));
+const DyanoPilot = lazy(() => import("./DyanoPilot").then(({ DyanoPilot }) => ({ default: DyanoPilot })));
 
 const HISTORY_KEY = "nosql-studio.history";
 const PAGE_SIZE_KEY = "nosql-studio.query-page-size";
@@ -56,6 +57,7 @@ export function QueryTab({ id }: { id: string }) {
   const [text, setText] = useState(draft);
   const [paramsText, setParamsText] = useState(storedParams);
   const [saving, setSaving] = useState(false);
+  const [pilotLoaded, setPilotLoaded] = useState(false);
   const [limit, setLimit] = useState(loadPageSize);
   const [items, setItems] = useState<Item[]>([]);
   const [nextToken, setNextToken] = useState<string | null>(null);
@@ -168,7 +170,7 @@ export function QueryTab({ id }: { id: string }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-bg/40 p-2">
         <button onClick={() => run()} disabled={busy} title="Run (Ctrl+Enter)" className="flex items-center gap-1 rounded-sm bg-accent px-2.5 py-1 text-white"><Play size={13} />Run</button>
-        <button onClick={() => setPilotOpen((open) => !open)} aria-pressed={pilotOpen} title="Toggle DyanoPilot" className={`flex items-center gap-1 rounded-sm border border-border px-2 py-1 ${pilotOpen ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Sparkles size={13} />DyanoPilot</button>
+        <button onClick={() => { setPilotLoaded(true); setPilotOpen((open) => !open); }} aria-pressed={pilotOpen} title="Toggle DyanoPilot" className={`flex items-center gap-1 rounded-sm border border-border px-2 py-1 ${pilotOpen ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Sparkles size={13} />DyanoPilot</button>
         <button onClick={explain} disabled={busy || analyzing || !isSelect(text.trim())} title="Analyze likely DynamoDB access path without running the query" className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60">{analyzing ? "Analyzing…" : "Explain (estimate)"}</button>
         <button onClick={() => { setText(""); setDraft(id, ""); }} className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60"><Eraser size={13} />Clear</button>
         <button onClick={openExport} disabled={!isSelect(text.trim())} title="Export every row this SELECT returns" className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2 py-1 hover:bg-border/60"><Download size={13} />Export</button>
@@ -199,7 +201,11 @@ export function QueryTab({ id }: { id: string }) {
         </div>
       </div>
 
-      <div className="h-[200px] min-h-[90px] resize-y overflow-hidden border-b border-border"><SqlEditor value={text} onChange={(v) => { setText(v); setDraft(id, v); setAnalysis(null); }} onRun={() => run()} /></div>
+      <div className="h-[200px] min-h-[90px] resize-y overflow-hidden border-b border-border">
+        <Suspense fallback={<div className="p-2 text-muted">Loading editor…</div>}>
+          <SqlEditor value={text} onChange={(v) => { setText(v); setDraft(id, v); setAnalysis(null); }} onRun={() => run()} />
+        </Suspense>
+      </div>
 
       {error && <div className="bg-danger/15 px-3 py-1.5 text-danger">{error}</div>}
       {message && <div className={`${message.includes("Potential full-table scan") || message.includes("Could not ") ? "bg-amber-500/15 text-amber-500" : "bg-ok/15 text-ok"} px-3 py-1.5`}>{message}</div>}
@@ -220,24 +226,28 @@ export function QueryTab({ id }: { id: string }) {
         <button onClick={() => run(true)} disabled={!nextToken || busy} className="flex items-center gap-1 rounded-sm border border-border bg-panel px-2 py-0.5 hover:bg-border/60"><ChevronsDown size={13} />Load more</button>
       </div>
 
-      {exportSrc && <ExportDialog source={exportSrc} name="query-results" onClose={() => setExportSrc(null)} />}
-      {saving && <SaveQueryDialog statement={text} parameters={(() => {
-        try {
-          if (!paramsText.trim()) return undefined;
-          const parsed = JSON.parse(paramsText);
-          return Array.isArray(parsed) ? parsed : undefined;
-        } catch { return undefined; }
-      })()} existing={existing} onSave={saveQuery} onClose={() => setSaving(false)} />}
+      <Suspense fallback={null}>
+        {exportSrc && <ExportDialog source={exportSrc} name="query-results" onClose={() => setExportSrc(null)} />}
+        {saving && <SaveQueryDialog statement={text} parameters={(() => {
+          try {
+            if (!paramsText.trim()) return undefined;
+            const parsed = JSON.parse(paramsText);
+            return Array.isArray(parsed) ? parsed : undefined;
+          } catch { return undefined; }
+        })()} existing={existing} onSave={saveQuery} onClose={() => setSaving(false)} />}
+      </Suspense>
       {viewing && <ItemEditor initial={viewing} isNew={false} readOnly onSave={async () => null} onClose={() => setViewing(null)} />}
       </div>
       <aside className={`${pilotOpen ? "flex" : "hidden"} min-h-0 w-[360px] max-w-[45vw] shrink-0 flex-col border-l border-border bg-panel`} aria-label="DyanoPilot assistant">
-        <DyanoPilot
-          query={text}
-          tables={tables}
-          connectionName={connection?.name}
-          region={connection?.region}
-          onApply={(suggestion) => { setText(suggestion); setDraft(id, suggestion); setAnalysis(null); }}
-        />
+        {pilotLoaded && <Suspense fallback={<div className="p-3 text-muted">Loading DyanoPilot…</div>}>
+          <DyanoPilot
+            query={text}
+            tables={tables}
+            connectionName={connection?.name}
+            region={connection?.region}
+            onApply={(suggestion) => { setText(suggestion); setDraft(id, suggestion); setAnalysis(null); }}
+          />
+        </Suspense>}
       </aside>
     </div>
   );

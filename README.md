@@ -58,6 +58,8 @@ npm run package:win -w @nosql-studio/desktop
 
 The installer is written to `release/`.
 
+The web build lazy-loads query, table, transfer, and AI features. CI checks that the initial JavaScript stays below 450 KiB gzip and that no individual JavaScript chunk exceeds 900 KiB gzip.
+
 ### Docker
 
 ```powershell

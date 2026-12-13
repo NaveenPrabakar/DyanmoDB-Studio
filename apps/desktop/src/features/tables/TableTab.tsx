@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useTableDetails } from "../../hooks/useTableDetails";
-import { ItemsPanel } from "../items/ItemsPanel";
-import { IndexesPanel } from "../schema/IndexesPanel";
-import { DetailsPanel } from "../schema/DetailsPanel";
+
+const ItemsPanel = lazy(() => import("../items/ItemsPanel").then(({ ItemsPanel }) => ({ default: ItemsPanel })));
+const IndexesPanel = lazy(() => import("../schema/IndexesPanel").then(({ IndexesPanel }) => ({ default: IndexesPanel })));
+const DetailsPanel = lazy(() => import("../schema/DetailsPanel").then(({ DetailsPanel }) => ({ default: DetailsPanel })));
 
 const SUBTABS = [["data", "Data"], ["indexes", "Indexes"], ["details", "Details"]] as const;
 
@@ -23,15 +24,17 @@ export function TableTab({ table }: { table: string }) {
         </div>
       </div>
 
-      {sub === "data" && <ItemsPanel table={table} />}
-      {sub !== "data" && (
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          {isLoading && <div className="text-muted">Loading…</div>}
-          {error && <div className="text-danger">{(error as Error).message}</div>}
-          {data && sub === "indexes" && <IndexesPanel table={table} details={data} />}
-          {data && sub === "details" && <DetailsPanel table={table} details={data} />}
-        </div>
-      )}
+      <Suspense fallback={<div className="grid min-h-0 flex-1 place-items-center text-muted">Loading…</div>}>
+        {sub === "data" && <ItemsPanel table={table} />}
+        {sub !== "data" && (
+          <div className="min-h-0 flex-1 overflow-auto p-4">
+            {isLoading && <div className="text-muted">Loading…</div>}
+            {error && <div className="text-danger">{(error as Error).message}</div>}
+            {data && sub === "indexes" && <IndexesPanel table={table} details={data} />}
+            {data && sub === "details" && <DetailsPanel table={table} details={data} />}
+          </div>
+        )}
+      </Suspense>
     </div>
   );
 }

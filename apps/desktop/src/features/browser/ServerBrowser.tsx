@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { ChevronRight, ChevronDown, Server, Folder, Table2, KeyRound, ListTree, Plus, Trash2, Bookmark, Star, SquareTerminal } from "lucide-react";
 import { useApp } from "../../stores/app";
 import { useTableDetails } from "../../hooks/useTableDetails";
-import { CreateTableDialog } from "../schema/CreateTableDialog";
-import { DeleteTableDialog } from "../schema/DeleteTableDialog";
+
+const CreateTableDialog = lazy(() => import("../schema/CreateTableDialog").then(({ CreateTableDialog }) => ({ default: CreateTableDialog })));
+const DeleteTableDialog = lazy(() => import("../schema/DeleteTableDialog").then(({ DeleteTableDialog }) => ({ default: DeleteTableDialog })));
 
 function Row({ depth, caret, icon, label, hint, active, onClick, onDoubleClick, actions }: {
   depth: number; caret?: boolean | null; icon: ReactNode; label: string; hint?: string; active?: boolean; onClick?: () => void; onDoubleClick?: () => void; actions?: ReactNode;
@@ -101,8 +102,10 @@ export function ServerBrowser() {
         )}
       </div>
       <div className="border-t border-border px-2 py-1 text-[11px] text-muted">Double-click a table to open it</div>
-      {creating && <CreateTableDialog onClose={() => setCreating(false)} />}
-      {deleting && <DeleteTableDialog table={deleting} onClose={() => setDeleting(null)} />}
+      <Suspense fallback={null}>
+        {creating && <CreateTableDialog onClose={() => setCreating(false)} />}
+        {deleting && <DeleteTableDialog table={deleting} onClose={() => setDeleting(null)} />}
+      </Suspense>
     </aside>
   );
 }
