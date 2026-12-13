@@ -11,6 +11,7 @@ import { configureQueryStore } from "../core/queries";
 import { loadServerConfig } from "./config";
 import { createAuthFailureRateLimiter } from "./auth-rate-limit";
 import { fetchWithTimeout, ProviderTimeoutError } from "../core/provider-http";
+import { WebSessionLock } from "../core/web-session-lock";
 
 const config = loadServerConfig(process.env);
 // Saved connections live in DATA_DIR. Keys are only stored (AES-256-GCM) when STUDIO_SECRET is set.
@@ -32,6 +33,12 @@ app.use((_req, res, next) => {
 });
 
 const configuredAuthToken = process.env.STUDIO_AUTH_TOKEN?.trim() ?? "";
+const webSessionIdleMs = 30 * 60_000;
+const webSessionCookie = "nosql-studio-session";
+const webSessionLock = new WebSessionLock(webSessionIdleMs, async () => {
+  const result = await studioService.closeConnection();
+  if (!result.ok) throw new Error(`Could not close the expired web session connection: ${result.error}`);
+});
 const authMatches = (candidate: string): boolean => {
   if (!configuredAuthToken) return true;
   const supplied = Buffer.from(candidate);
@@ -56,6 +63,34 @@ app.use("/api", (req, res, next) => {
   authFailureRateLimiter.reset(key);
   next();
 });
+
+app.use("/api", async (req, res, next) => {
+  const cookie = (req.headers.cookie ?? "").split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${webSessionCookie}=`))?.slice(webSessionCookie.length + 1);
+  const sessionId = cookie && /^[A-Za-z0-9_-]{43}$/.test(cookie)
+    ? cookie
+    : crypto.randomBytes(32).toString("base64url");
+  try {
+    if (!await webSessionLock.acquire(sessionId)) {
+      res.status(409).json({ ok: false, error: "Another browser session is active. Web mode supports one active browser session at a time." });
+      return;
+    }
+  } catch (error) {
+    console.error("Could not expire the inactive web session", error instanceof Error ? error.message : error);
+    res.status(503).json({ ok: false, error: "The previous web session could not be closed. Try again shortly." });
+    return;
+  }
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${webSessionCookie}=${sessionId}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(webSessionIdleMs / 1000)}${secure}`);
+  res.once("finish", () => webSessionLock.release(sessionId));
+  next();
+});
+const webSessionSweeper = setInterval(() => {
+  webSessionLock.expireIfIdle().catch((error: unknown) => {
+    console.error("Could not expire the inactive web session", error instanceof Error ? error.message : error);
+  });
+}, 60_000);
+webSessionSweeper.unref();
 
 const authCheckRateLimiter = rateLimit({
   windowMs: config.rateLimitWindowMs,

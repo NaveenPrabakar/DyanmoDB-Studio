@@ -24,7 +24,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
           ? `Too many failed attempts. Try again in ${Math.ceil(retryAfter)} seconds.`
           : "Too many failed attempts. Please wait before trying again.");
       } else if (!response.ok) {
-        setError(response.status === 401 ? "Enter the server access token." : "Could not verify authentication.");
+        setError(response.status === 401
+          ? "Enter the server access token."
+          : response.status === 409
+            ? "Another browser session is active. Web mode supports one active browser session at a time."
+            : "Could not verify authentication.");
       }
     } catch {
       setAuthenticated(false);
