@@ -1,4 +1,5 @@
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -56,7 +57,14 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-app.get("/api/auth/check", (_req, res) => {
+const authCheckRateLimiter = rateLimit({
+  windowMs: config.rateLimitWindowMs,
+  limit: config.rateLimitMax,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { ok: false, error: "Too many authentication checks. Try again later." },
+});
+app.get("/api/auth/check", authCheckRateLimiter, (_req, res) => {
   res.json({ ok: true, authRequired: Boolean(configuredAuthToken) });
 });
 
