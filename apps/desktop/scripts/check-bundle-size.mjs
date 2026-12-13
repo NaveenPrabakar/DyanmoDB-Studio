@@ -26,9 +26,14 @@ const initialGzipBytes = entries.reduce((total, [key]) => {
     return size + (file?.endsWith(".js") ? jsSize(file) : 0);
   }, 0);
 }, 0);
+const initialFiles = new Set(entries.flatMap(([key]) => [...collectStaticFiles(key)]));
 const initialBudget = 450 * 1024;
 console.log(`Initial JavaScript (gzip): ${(initialGzipBytes / 1024).toFixed(1)} KiB / ${initialBudget / 1024} KiB`);
 if (initialGzipBytes > initialBudget) throw new Error("Initial JavaScript exceeds the 450 KiB gzip budget.");
+
+const monacoChunk = Object.entries(manifest).find(([, chunk]) => chunk.file.includes("monaco-vendor"));
+if (!monacoChunk) throw new Error("The Monaco vendor chunk is missing.");
+if (initialFiles.has(monacoChunk[0])) throw new Error("Monaco must not be statically imported by the application entry.");
 
 const chunkBudget = 900 * 1024;
 for (const { file } of Object.values(manifest)) {
