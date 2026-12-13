@@ -16,31 +16,36 @@ const rejects = (name: string, env: Record<string, string | undefined>) => {
 
 const defaults = loadServerConfig({});
 ok("uses defaults for unset server settings", defaults.port === 3000
-  && defaults.rateLimitWindowMs === 60_000 && defaults.rateLimitMax === 240 && defaults.maxUploadMb === 512);
+  && defaults.rateLimitWindowMs === 60_000 && defaults.rateLimitMax === 240 && defaults.maxUploadMb === 512
+  && defaults.aiProviderTimeoutMs === 30_000);
 
 const boundaries = loadServerConfig({
   PORT: "1",
   RATE_LIMIT_WINDOW_MS: "1",
   RATE_LIMIT_MAX: "1",
   MAX_UPLOAD_MB: "1",
+  AI_PROVIDER_TIMEOUT_MS: "100",
 });
 ok("accepts minimum values", boundaries.port === 1 && boundaries.rateLimitWindowMs === 1
-  && boundaries.rateLimitMax === 1 && boundaries.maxUploadMb === 1);
+  && boundaries.rateLimitMax === 1 && boundaries.maxUploadMb === 1 && boundaries.aiProviderTimeoutMs === 100);
 
 const maximums = loadServerConfig({
   PORT: "65535",
   RATE_LIMIT_WINDOW_MS: "86400000",
   RATE_LIMIT_MAX: "1000000",
   MAX_UPLOAD_MB: "10240",
+  AI_PROVIDER_TIMEOUT_MS: "600000",
 });
 ok("accepts maximum values", maximums.port === 65535 && maximums.rateLimitWindowMs === 86_400_000
-  && maximums.rateLimitMax === 1_000_000 && maximums.maxUploadMb === 10_240);
+  && maximums.rateLimitMax === 1_000_000 && maximums.maxUploadMb === 10_240
+  && maximums.aiProviderTimeoutMs === 600_000);
 
 ok("rejects malformed, fractional, and out-of-range values", [
   rejects("PORT", { PORT: "3000abc" }),
   rejects("RATE_LIMIT_WINDOW_MS", { RATE_LIMIT_WINDOW_MS: "1.5" }),
   rejects("RATE_LIMIT_MAX", { RATE_LIMIT_MAX: "0" }),
   rejects("MAX_UPLOAD_MB", { MAX_UPLOAD_MB: "10241" }),
+  rejects("AI_PROVIDER_TIMEOUT_MS", { AI_PROVIDER_TIMEOUT_MS: "99" }),
   rejects("PORT", { PORT: "" }),
 ].every(Boolean));
 

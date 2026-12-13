@@ -8,6 +8,7 @@ import { configureOpLog } from "../core/oplog";
 import { configureConnectionStore, passphraseBox } from "../core/connections";
 import { configureQueryStore } from "../core/queries";
 import { loadServerConfig } from "./config";
+import { fetchWithTimeout, ProviderTimeoutError } from "../core/provider-http";
 
 const config = loadServerConfig(process.env);
 // Saved connections live in DATA_DIR. Keys are only stored (AES-256-GCM) when STUDIO_SECRET is set.
@@ -114,11 +115,11 @@ app.post("/api/ai/chat", route(async (req, res) => {
   }
   try {
     if (provider === "openai") {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      const response = await fetchWithTimeout("OpenAI", "https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model: model.trim(), messages }),
-      });
+      }, config.aiProviderTimeoutMs);
       const data: unknown = await response.json();
       res.status(response.status).json(data);
       return;
@@ -132,14 +133,14 @@ app.post("/api/ai/chat", route(async (req, res) => {
         parts: [{ text: message.content }],
       }));
     while (contents[0]?.role === "model") contents.shift();
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.trim())}:generateContent`, {
+    const response = await fetchWithTimeout("Gemini", `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.trim())}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
         contents,
       }),
-    });
+    }, config.aiProviderTimeoutMs);
     const data = await response.json() as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
       error?: { message?: string };
@@ -156,7 +157,11 @@ app.post("/api/ai/chat", route(async (req, res) => {
     res.json({ choices: [{ message: { content: answer } }] });
   } catch (error) {
     const providerName = provider === "openai" ? "OpenAI" : "Gemini";
-    res.status(502).json({ error: { message: error instanceof Error ? error.message : `${providerName} request failed.` } });
+    if (error instanceof ProviderTimeoutError) {
+      res.status(504).json({ error: { message: `${providerName} request timed out.` } });
+      return;
+    }
+    res.status(502).json({ error: { message: `${providerName} is temporarily unavailable.` } });
   }
 }));
 
