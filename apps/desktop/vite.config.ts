@@ -9,12 +9,11 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     manifest: ".vite/manifest.json",
-    chunkSizeWarningLimit: 900,
+    chunkSizeWarningLimit: 3500,
     rolldownOptions: {
       output: {
         manualChunks(id) {
           const modulePath = id.replace(/\\/g, "/");
-          if (modulePath.includes("/node_modules/monaco-editor/")) return "monaco";
           if (modulePath.includes("/node_modules/react/") || modulePath.includes("/node_modules/react-dom/")) return "react-vendor";
           if (modulePath.includes("/node_modules/@tanstack/react-query/") ||
               modulePath.includes("/node_modules/zustand/") ||
