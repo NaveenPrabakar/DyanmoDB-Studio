@@ -7,8 +7,15 @@ const manifestPath = path.join(dist, ".vite", "manifest.json");
 if (!fs.existsSync(manifestPath)) throw new Error("Vite build manifest is missing.");
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-const entries = Object.entries(manifest).filter(([, chunk]) => chunk.isEntry && chunk.file.endsWith(".html"));
-if (!entries.length) throw new Error("No HTML application entry was found in the Vite build manifest.");
+const htmlPath = path.join(dist, "index.html");
+if (!fs.existsSync(htmlPath)) throw new Error("The built application HTML is missing.");
+const html = fs.readFileSync(htmlPath, "utf8");
+const entryFiles = [...html.matchAll(/<script\b(?=[^>]*\btype=["']module["'])[^>]*\bsrc=["']([^"']+\.js)["'][^>]*>/g)]
+  .map(([, src]) => src.replace(/^(?:\.\/|\/)+/, ""));
+if (!entryFiles.length) throw new Error("No JavaScript application entry was found in the built HTML.");
+
+const entries = entryFiles.map((file) => Object.entries(manifest).find(([, chunk]) => chunk.isEntry && chunk.file === file));
+if (entries.some((entry) => !entry)) throw new Error("An application entry is missing from the Vite build manifest.");
 
 const jsSize = (file) => gzipSync(fs.readFileSync(path.join(dist, file))).byteLength;
 const collectStaticFiles = (key, seen = new Set()) => {
