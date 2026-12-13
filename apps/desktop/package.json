@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k -n ui,electron \"vite\" \"node scripts/build-electron.mjs --watch\" \"wait-on tcp:5173 dist-electron/main.cjs dist-electron/preload.cjs && electron .\"",
     "build": "vite build && node scripts/build-electron.mjs",
-    "build:web": "vite build && node scripts/build-server.mjs",
+    "build:web": "vite build && node scripts/check-bundle-size.mjs && node scripts/build-server.mjs",
     "package:win": "npm run build && electron-builder --win nsis",
     "typecheck": "tsc --noEmit"
   },

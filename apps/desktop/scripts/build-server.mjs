@@ -5,7 +5,7 @@ await build({
   entryPoints: ["server/index.ts"],
   bundle: true,
   platform: "node",
-  target: "node20",
+  target: "node22",
   format: "cjs",
   outfile: "dist-server/server.cjs",
   sourcemap: true,

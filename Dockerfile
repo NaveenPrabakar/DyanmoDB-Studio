@@ -1,13 +1,13 @@
 # ---- build ----
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY . .
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 RUN npm run build:web -w @nosql-studio/desktop
 
 # ---- run (single bundled server file + static UI, no node_modules) ----
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 RUN apk add --no-cache openssh-client
 COPY --from=build /app/apps/desktop/dist ./dist

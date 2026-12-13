@@ -1,8 +1,9 @@
-import { useEffect } from "react";
-import { Shell } from "./layouts/Shell";
-import { ConnectionDialog } from "./features/connections/ConnectionDialog";
+import { lazy, Suspense, useEffect } from "react";
 import { useApp } from "./stores/app";
 import { AuthGate } from "./components/AuthGate";
+
+const Shell = lazy(() => import("./layouts/Shell").then(({ Shell }) => ({ default: Shell })));
+const ConnectionDialog = lazy(() => import("./features/connections/ConnectionDialog").then(({ ConnectionDialog }) => ({ default: ConnectionDialog })));
 
 export default function App() {
   const showConnect = useApp((s) => s.showConnect);
@@ -11,8 +12,10 @@ export default function App() {
   useEffect(() => { loadSaved(); loadQueries(); }, [loadSaved, loadQueries]);
   return (
     <AuthGate>
-      <Shell />
-      {showConnect && <ConnectionDialog />}
+      <Suspense fallback={<div className="grid h-full place-items-center text-muted">Loading…</div>}>
+        <Shell />
+        {showConnect && <ConnectionDialog />}
+      </Suspense>
     </AuthGate>
   );
 }

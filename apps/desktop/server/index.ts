@@ -1,6 +1,5 @@
 import express from "express";
 import { rateLimit } from "express-rate-limit";
-import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { studioService } from "../core/service";
@@ -12,6 +11,7 @@ import { loadServerConfig } from "./config";
 import { createAuthFailureRateLimiter } from "./auth-rate-limit";
 import { fetchWithTimeout, ProviderTimeoutError } from "../core/provider-http";
 import { WebSessionLock } from "../core/web-session-lock";
+import { sanitizeUploadFilename, UploadAbortedError, UploadTooLargeError, writeUploadBody } from "../core/web-upload";
 
 const config = loadServerConfig(process.env);
 // Saved connections live in DATA_DIR. Keys are only stored (AES-256-GCM) when STUDIO_SECRET is set.
@@ -245,21 +245,25 @@ app.post("/api/import/start", route(async (req, res) => res.json(await studioSer
 
 // The browser streams the raw file body here; it is written straight to a temp file (never held in memory).
 app.post("/api/import/upload", route((req, res) => {
-  const name = decodeURIComponent(String(req.headers["x-file-name"] ?? "upload.json"));
+  const name = sanitizeUploadFilename(req.headers["x-file-name"]);
   const { uploadId, path: file } = newUploadPath();
   const maxMb = config.maxUploadMb;
-  const ws = fs.createWriteStream(file);
-  let size = 0, rejected = false;
-  req.on("data", (c: Buffer) => {
-    size += c.length;
-    if (size > maxMb * 1048576 && !rejected) {
-      rejected = true; req.unpipe(ws); ws.destroy(); fs.rm(file, { force: true }, () => {});
-      res.status(413).json({ ok: false, error: `File is larger than ${maxMb} MB` });
-    }
-  });
-  req.pipe(ws);
-  ws.on("finish", () => { if (!rejected) res.json({ ok: true, data: registerUpload(uploadId, file, name, size, true) }); });
-  ws.on("error", (e) => { if (!res.headersSent) res.json({ ok: false, error: e.message }); });
+  return writeUploadBody(req, file, maxMb * 1048576)
+    .then((size) => {
+      if (!res.destroyed) res.json({ ok: true, data: registerUpload(uploadId, file, name, size, true) });
+    })
+    .catch((error: unknown) => {
+      if (error instanceof UploadTooLargeError) {
+        if (!res.destroyed) res.status(413).json({ ok: false, error: `File is larger than ${maxMb} MB` });
+        return;
+      }
+      if (error instanceof UploadAbortedError || req.aborted) {
+        if (!res.destroyed && !res.headersSent) res.status(400).json({ ok: false, error: "Upload was interrupted before it completed." });
+        return;
+      }
+      console.error("Web import upload failed", error instanceof Error ? error.message : error);
+      if (!res.destroyed && !res.headersSent) res.status(500).json({ ok: false, error: "Could not save uploaded file." });
+    });
 }));
 app.get("/api/export/:id/download", route((req, res) => {
   try { const f = exportFile(req.params.id); res.download(f.path, f.fileName); } catch (e) { res.status(404).send((e as Error).message); }

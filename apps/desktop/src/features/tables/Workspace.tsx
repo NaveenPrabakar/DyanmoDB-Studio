@@ -1,8 +1,10 @@
+import { lazy, Suspense } from "react";
 import { X, Table2, SquareTerminal, History } from "lucide-react";
 import { useApp, isQueryTab, LOG_TAB } from "../../stores/app";
-import { TableTab } from "./TableTab";
-import { QueryTab } from "../query/QueryTab";
-import { OperationLog } from "../oplog/OperationLog";
+
+const TableTab = lazy(() => import("./TableTab").then(({ TableTab }) => ({ default: TableTab })));
+const QueryTab = lazy(() => import("../query/QueryTab").then(({ QueryTab }) => ({ default: QueryTab })));
+const OperationLog = lazy(() => import("../oplog/OperationLog").then(({ OperationLog }) => ({ default: OperationLog })));
 
 export function Workspace() {
   const { openTabs, activeTab, setActiveTab, closeTab, queries } = useApp();
@@ -28,7 +30,11 @@ export function Workspace() {
       {openTabs.length === 0 && <div className="grid flex-1 place-items-center text-muted">Open a table from the Server Browser to start exploring.</div>}
       {/* Tabs stay mounted so each keeps its query and results while hidden. */}
       {openTabs.map((t) => (
-        <div key={t} className={t === activeTab ? "flex min-h-0 flex-1 flex-col" : "hidden"}>{t === LOG_TAB ? <OperationLog active={t === activeTab} /> : isQueryTab(t) ? <QueryTab id={t} /> : <TableTab table={t} />}</div>
+        <div key={t} className={t === activeTab ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <Suspense fallback={<div className="grid flex-1 place-items-center text-muted">Loading…</div>}>
+            {t === LOG_TAB ? <OperationLog active={t === activeTab} /> : isQueryTab(t) ? <QueryTab id={t} /> : <TableTab table={t} />}
+          </Suspense>
+        </div>
       ))}
     </main>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Play, Plus, Pencil, Trash2, ChevronsDown, Table, Braces, Download, Upload, ListTree, FileText } from "lucide-react";
 import type { EmbeddingModel, ExportSource, Item, ItemsRequest } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
@@ -7,9 +7,10 @@ import { useTableDetails } from "../../hooks/useTableDetails";
 import { estimateReadCapacity } from "../../lib/readEstimate";
 import { ResultViewer, type ResultView } from "./ResultViewer";
 import { ItemEditor } from "./ItemEditor";
-import { ExportDialog } from "../transfer/ExportDialog";
-import { ImportDialog } from "../transfer/ImportDialog";
 import { parseVectorInput } from "./vectorSearch";
+
+const ExportDialog = lazy(() => import("../transfer/ExportDialog").then(({ ExportDialog }) => ({ default: ExportDialog })));
+const ImportDialog = lazy(() => import("../transfer/ImportDialog").then(({ ImportDialog }) => ({ default: ImportDialog })));
 
 const parseObject = (text: string, label: string): Record<string, unknown> | undefined => {
   if (!text.trim()) return undefined;
@@ -243,8 +244,10 @@ export function ItemsPanel({ table }: { table: string }) {
         {mode !== "vector" && <button onClick={() => run(true)} disabled={!lastKey || busy} className="flex items-center gap-1 rounded-sm border border-border bg-panel px-2 py-0.5 hover:bg-border/60"><ChevronsDown size={13} />Load more</button>}
       </div>
 
-      {exportSrc && <ExportDialog source={exportSrc} name={table} onClose={() => setExportSrc(null)} />}
-      {importing && <ImportDialog table={table} onClose={() => setImporting(false)} onDone={() => run()} />}
+      <Suspense fallback={null}>
+        {exportSrc && <ExportDialog source={exportSrc} name={table} onClose={() => setExportSrc(null)} />}
+        {importing && <ImportDialog table={table} onClose={() => setImporting(false)} onDone={() => run()} />}
+      </Suspense>
       {editor && (
         <ItemEditor initial={editor.item} isNew={editor.isNew} readOnly={readOnly} onClose={() => setEditor(null)}
           onSave={(item) => save(item, editor.isNew ? undefined : editor.item)} />
