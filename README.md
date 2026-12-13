@@ -108,6 +108,8 @@ Then select **DynamoDB Local** in the connect dialog.
 
 Numeric settings are validated when the server starts. Invalid, fractional, or out-of-range values stop startup with an error naming the setting.
 
+Web mode currently supports one active browser session at a time because its database adapter and connection permissions are process-wide. The authenticated browser receives an HttpOnly session cookie; other browser sessions are refused until the active session has been idle for 30 minutes. On expiry, the server closes its database connection before admitting another session. This restriction applies only to web mode; the desktop app is unchanged.
+
 Set values in the Windows environment or `.env`.
 
 ```mermaid

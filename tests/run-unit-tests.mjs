@@ -7,7 +7,7 @@ import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nosql-studio-tests-"));
-const tests = ["modeling", "query-safety", "schema", "transfer", "oplog", "vector-search", "embeddings", "server-config", "auth-rate-limit"];
+const tests = ["modeling", "query-safety", "schema", "transfer", "oplog", "vector-search", "embeddings", "server-config", "auth-rate-limit", "web-session-lock"];
 let failed = false;
 
 try {
