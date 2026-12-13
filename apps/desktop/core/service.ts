@@ -46,19 +46,19 @@ const ConnectionSchema = z.object({
   allowSchemaChanges: z.boolean().optional(),
 }).superRefine((c, ctx) => {
   if (c.tlsCaCertificate && !c.tlsCaCertificate.includes("-----BEGIN CERTIFICATE-----")) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
   }
   if (c.ssh?.tls && !c.ssh.tlsServerName?.trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ssh", "tlsServerName"], message: "Enter the TLS server name used through the SSH tunnel." });
+    ctx.addIssue({ code: "custom", path: ["ssh", "tlsServerName"], message: "Enter the TLS server name used through the SSH tunnel." });
   }
   if (c.ssh && !c.ssh.tls && c.tlsCaCertificate) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "Enable verified TLS through the SSH tunnel to use a custom TLS CA." });
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "Enable verified TLS through the SSH tunnel to use a custom TLS CA." });
   }
   if (c.ssh?.auth === "identityFile" && !c.ssh.identityFile?.trim()) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ssh", "identityFile"], message: "Select an SSH identity file or use the system agent." });
+    ctx.addIssue({ code: "custom", path: ["ssh", "identityFile"], message: "Select an SSH identity file or use the system agent." });
   }
   if (c.tlsCaCertificate && !c.ssh?.tls && c.endpoint && !/^https:\/\//i.test(c.endpoint)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tlsCaCertificate"], message: "A custom TLS CA requires an HTTPS endpoint." });
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "A custom TLS CA requires an HTTPS endpoint." });
   }
 });
 
@@ -85,7 +85,7 @@ const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("deletionProtection"), enabled: z.boolean() }),
   z.object({ kind: z.literal("ttl"), enabled: z.boolean(), attribute: z.string().min(1).max(255).optional() }),
 ]);
-const ItemSchema = z.record(z.unknown());
+const ItemSchema = z.record(z.string(), z.unknown());
 const ExportSchema = z.object({
   name: z.string().max(100).default("export"),
   format: z.enum(["json", "jsonl", "csv", "bson", "sql"]),
@@ -93,7 +93,7 @@ const ExportSchema = z.object({
   source: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("query"), request: z.object({
       table: z.string().min(1), mode: z.enum(["scan", "query"]), indexName: opt, keyCondition: opt, filter: opt,
-      names: z.record(z.string()).optional(), values: z.record(z.unknown()).optional(), forward: z.boolean().optional(),
+      names: z.record(z.string(), z.string()).optional(), values: z.record(z.string(), z.unknown()).optional(), forward: z.boolean().optional(),
     }) }),
     z.object({ kind: z.literal("statement"), statement: z.string().trim().min(1).max(8192), parameters: z.array(z.unknown()).optional() }),
   ]),
@@ -118,8 +118,8 @@ const ItemsRequestSchema = z.object({
   indexName: opt,
   keyCondition: opt,
   filter: opt,
-  names: z.record(z.string()).optional(),
-  values: z.record(z.unknown()).optional(),
+  names: z.record(z.string(), z.string()).optional(),
+  values: z.record(z.string(), z.unknown()).optional(),
   limit: z.number().int().min(1).max(1000),
   startKey: ItemSchema.optional(),
   forward: z.boolean().optional(),
