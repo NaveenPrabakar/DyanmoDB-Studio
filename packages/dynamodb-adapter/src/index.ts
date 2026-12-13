@@ -10,7 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import https from "node:https";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
-import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, EngineConnectionConfig, EngineCapabilities, Item, ItemsPage, ItemsRequest, CreateTableSpec, GsiSpec, KeyDef, KeySchemaEntry, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import { getEngineCapabilities } from "@nosql-studio/shared-types";
 
 const mapKeys = (keys: KeySchemaElement[] = [], defs: AttributeDefinition[] = []): KeySchemaEntry[] =>
   keys.map((k) => ({
@@ -161,10 +162,12 @@ async function openSshTunnel(config: NonNullable<ConnectionConfig["ssh"]>): Prom
 
 export class DynamoDbAdapter implements DatabaseAdapter {
   readonly engine = "dynamodb" as const;
+  readonly capabilities: EngineCapabilities = getEngineCapabilities("dynamodb");
   private client: DynamoDBClient | null = null;
   private tunnel: OpenSshTunnel | null = null;
 
-  async connect(c: ConnectionConfig) {
+  async connect(c: EngineConnectionConfig) {
+    if (c.engine !== "dynamodb") throw new Error("MongoDB connections require a MongoDB adapter.");
     const credentials =
       c.auth === "keys" && c.accessKeyId && c.secretAccessKey
         ? { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, sessionToken: c.sessionToken || undefined }

@@ -27,7 +27,7 @@ const SshTunnelSchema = z.object({
   privateKey: opt,
   passphrase: opt,
 });
-const ConnectionSchema = z.object({
+const DynamoConnectionSchema = z.object({
   id: z.string(),
   name: z.string().min(1, "Give the connection a name"),
   engine: z.literal("dynamodb"),
@@ -61,6 +61,32 @@ const ConnectionSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "A custom TLS CA requires an HTTPS endpoint." });
   }
 });
+const MongoConnectionSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1, "Give the connection a name"),
+  engine: z.literal("mongodb"),
+  host: z.string().trim().min(1, "MongoDB host is required"),
+  port: z.number().int().min(1).max(65535),
+  database: z.string().trim().min(1, "MongoDB database is required"),
+  auth: z.enum(["none", "usernamePassword"]),
+  username: opt,
+  password: opt,
+  connectionString: opt,
+  environment: z.enum(["development", "staging", "production"]).default("development"),
+  tlsCaCertificate: z.string().max(262144).optional(),
+  ssh: SshTunnelSchema.optional(),
+  allowProductionWrites: z.boolean().optional(),
+  readOnly: z.boolean().optional(),
+  allowSchemaChanges: z.boolean().optional(),
+}).superRefine((c, ctx) => {
+  if (c.auth === "usernamePassword" && (!c.username?.trim() || !c.password?.trim())) {
+    ctx.addIssue({ code: "custom", path: ["auth"], message: "MongoDB username and password are required." });
+  }
+  if (c.tlsCaCertificate && !c.tlsCaCertificate.includes("-----BEGIN CERTIFICATE-----")) {
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
+  }
+});
+const ConnectionSchema = z.discriminatedUnion("engine", [DynamoConnectionSchema, MongoConnectionSchema]);
 
 const NAME = /^[A-Za-z0-9_.-]{3,255}$/;
 const KeyDefSchema = z.object({ name: z.string().min(1, "Key names can't be empty").max(255), type: z.enum(["S", "N", "B"]) });
@@ -215,7 +241,7 @@ const wrap = async <T>(fn: () => Promise<T>): Promise<Result<T>> => {
 export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   openConnection: (raw) =>
     wrap(async () => {
-      const config = withStoredSecrets(ConnectionSchema.parse(raw) as ConnectionConfig); // fills in stored keys when the UI sent none
+      const config = withStoredSecrets(ConnectionSchema.parse(raw) as unknown as ConnectionConfig); // fills in stored keys when the UI sent none
       if (config.auth === "keys" && (!config.accessKeyId || !config.secretAccessKey)) throw new Error("Access key ID and secret access key are both required.");
       const who: Conn = { id: config.id, name: config.name, region: config.region };
       let next: DatabaseAdapter | undefined;
@@ -444,7 +470,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   listConnections: () => wrap(async () => ({ connections: listSaved(), canStoreSecrets: canStoreSecrets() })),
   saveConnection: (raw) =>
     wrap(async () => {
-      saveConnection(ConnectionSchema.parse(raw) as ConnectionConfig);
+      saveConnection(ConnectionSchema.parse(raw) as unknown as ConnectionConfig);
       return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
     }),
   duplicateConnection: (id, newId, name) =>

@@ -1,6 +1,52 @@
-export type Engine = "dynamodb";
+export type Engine = "dynamodb" | "mongodb";
 export type AuthMethod = "profile" | "keys" | "local" | "default";
+export type MongoAuthMethod = "none" | "usernamePassword";
 export type Environment = "development" | "staging" | "production";
+
+export type EngineCapability =
+  | "documents"
+  | "partiql"
+  | "tableKeys"
+  | "pitr"
+  | "backups"
+  | "vectorSearch"
+  | "aggregation"
+  | "indexes"
+  | "importExport";
+
+export type CapabilitySupport =
+  | { status: "supported" }
+  | { status: "unsupported"; reason: string };
+
+export type EngineCapabilities = Record<EngineCapability, CapabilitySupport>;
+
+export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
+  dynamodb: {
+    documents: { status: "supported" },
+    partiql: { status: "supported" },
+    tableKeys: { status: "supported" },
+    pitr: { status: "supported" },
+    backups: { status: "supported" },
+    vectorSearch: { status: "supported" },
+    aggregation: { status: "unsupported", reason: "Aggregation pipelines are MongoDB-specific." },
+    indexes: { status: "supported" },
+    importExport: { status: "supported" },
+  },
+  mongodb: {
+    documents: { status: "supported" },
+    partiql: { status: "unsupported", reason: "MongoDB uses MongoDB queries and aggregation pipelines instead of PartiQL." },
+    tableKeys: { status: "unsupported", reason: "MongoDB collections do not use DynamoDB partition and sort keys." },
+    pitr: { status: "unsupported", reason: "Point-in-time recovery is deployment/service-specific and is not a MongoDB collection operation." },
+    backups: { status: "unsupported", reason: "MongoDB backups are managed by the deployment or operator rather than a collection adapter." },
+    vectorSearch: { status: "unsupported", reason: "MongoDB vector search varies by deployment and is not part of the base adapter contract." },
+    aggregation: { status: "supported" },
+    indexes: { status: "supported" },
+    importExport: { status: "supported" },
+  },
+};
+
+export const getEngineCapabilities = (engine: Engine): EngineCapabilities =>
+  ENGINE_CAPABILITIES[engine];
 
 export interface SshTunnelConfig {
   host: string;
@@ -34,6 +80,27 @@ export interface ConnectionConfig {
   readOnly?: boolean; // defaults to true: writes are blocked server-side
   allowSchemaChanges?: boolean; // defaults to false; only honoured when readOnly is off
 }
+
+export interface MongoDbConnectionConfig {
+  id: string;
+  name: string;
+  engine: "mongodb";
+  host: string;
+  port: number;
+  database: string;
+  auth: MongoAuthMethod;
+  username?: string;
+  password?: string;
+  connectionString?: string;
+  tlsCaCertificate?: string;
+  environment?: Environment;
+  ssh?: SshTunnelConfig;
+  allowProductionWrites?: boolean;
+  readOnly?: boolean;
+  allowSchemaChanges?: boolean;
+}
+
+export type EngineConnectionConfig = ConnectionConfig | MongoDbConnectionConfig;
 
 /** What the renderer is allowed to see about a connection (no secrets). */
 export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "environment" | "readOnly" | "allowSchemaChanges"> & { ssh?: SavedSshTunnel };

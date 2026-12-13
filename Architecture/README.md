@@ -2,6 +2,26 @@
 
 This folder contains the architecture documentation and diagrams for NoSQL Studio.
 
+## Database engine contracts
+
+The shared engine union is `dynamodb | mongodb`. DynamoDB connection fields remain
+in `ConnectionConfig`; MongoDB is represented separately by
+`MongoDbConnectionConfig`.
+
+Database adapters expose `capabilities`, an explicit map of supported and
+unsupported operations. Unsupported operations throw `UnsupportedCapabilityError`
+and must include the engine-specific reason. They must not report success-shaped
+no-ops.
+
+Current compatibility decisions:
+
+- DynamoDB supports PartiQL, table keys, PITR, backups, vector search, indexes,
+  documents, and import/export.
+- MongoDB supports documents, aggregation pipelines, indexes, and import/export
+  as adapters implement them.
+- MongoDB does not imply DynamoDB PartiQL, table-key, PITR, backup, or vector
+  search behavior.
+
 ## Diagrams
 
 - [System Architecture](./system-architecture.svg)
