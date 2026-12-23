@@ -7,9 +7,11 @@ import { deleteQuery, listQueries, saveQuery } from "./queries";
 import type { SaveQueryInput } from "@nosql-studio/shared-types";
 import { createAdapter, registerAdapter, type DatabaseAdapter } from "@nosql-studio/database-core";
 import { DynamoDbAdapter } from "@nosql-studio/dynamodb-adapter";
+import { MongoDbAdapter } from "@nosql-studio/mongodb-adapter";
 import { fetchWithTimeout, getProviderTimeoutMs, ProviderTimeoutError } from "./provider-http";
 
 registerAdapter("dynamodb", () => new DynamoDbAdapter());
+registerAdapter("mongodb", () => new MongoDbAdapter());
 
 const opt = z.string().optional();
 const SshTunnelSchema = z.object({
