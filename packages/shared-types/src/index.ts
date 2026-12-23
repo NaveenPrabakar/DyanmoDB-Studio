@@ -1,5 +1,5 @@
-export type Engine = "dynamodb";
-export type AuthMethod = "profile" | "keys" | "local" | "default";
+export type Engine = "dynamodb" | "mongodb";
+export type AuthMethod = "profile" | "keys" | "local" | "default" | "uri";
 export type Environment = "development" | "staging" | "production";
 
 export interface SshTunnelConfig {
@@ -26,6 +26,12 @@ export interface ConnectionConfig {
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
+  /** MongoDB connection URI; treated as a secret and never returned to the renderer. */
+  connectionString?: string;
+  database?: string;
+  host?: string;
+  port?: number;
+  tlsEnabled?: boolean;
   endpoint?: string; // e.g. http://localhost:8000 for DynamoDB Local
   environment?: Environment;
   tlsCaCertificate?: string;
@@ -36,7 +42,7 @@ export interface ConnectionConfig {
 }
 
 /** What the renderer is allowed to see about a connection (no secrets). */
-export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "environment" | "readOnly" | "allowSchemaChanges"> & { ssh?: SavedSshTunnel };
+export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "database" | "host" | "port" | "tlsEnabled" | "environment" | "readOnly" | "allowSchemaChanges"> & { ssh?: SavedSshTunnel };
 
 export type KeyType = "S" | "N" | "B";
 export interface KeyDef { name: string; type: KeyType }
@@ -87,13 +93,13 @@ export interface TableBackup {
 /** A stored connection as the UI sees it. Secrets never leave the main process / server. */
 export interface SavedConnection {
   id: string; name: string; engine: Engine; region: string; auth: AuthMethod;
-  profile?: string; endpoint?: string; environment: Environment; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; environment: Environment; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
   readOnly: boolean; allowSchemaChanges: boolean; hasSecret: boolean; hasAccessKeySecret: boolean;
 }
 export interface SavedConnections { connections: SavedConnection[]; canStoreSecrets: boolean }
 export interface PortableConnection {
   name: string; engine: Engine; region: string; auth: AuthMethod; environment: Environment;
-  profile?: string; endpoint?: string; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
   readOnly: boolean; allowSchemaChanges: boolean;
 }
 export interface PortableConnections { version: 1; connections: PortableConnection[] }

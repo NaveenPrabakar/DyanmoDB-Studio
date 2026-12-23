@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Server, Plus, Trash2, Lock, Unlock, Copy, Download, Upload } from "lucide-react";
-import type { AuthMethod, ConnectionConfig, Environment, PortableConnection, PortableConnections, SavedConnection, SavedSshTunnel } from "@nosql-studio/shared-types";
+import type { AuthMethod, ConnectionConfig, Engine, Environment, PortableConnection, PortableConnections, SavedConnection, SavedSshTunnel } from "@nosql-studio/shared-types";
 import { useApp } from "../../stores/app";
 
 const REGIONS = ["us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-1", "ap-northeast-1"];
-const AUTH_LABEL: Record<AuthMethod, string> = { default: "Default AWS credentials", profile: "AWS profile", keys: "Access keys", local: "DynamoDB Local" };
+const AUTH_LABEL: Record<AuthMethod, string> = { default: "Default AWS credentials", profile: "AWS profile", keys: "Access keys", local: "DynamoDB Local", uri: "MongoDB URI" };
 
 const blank = () => ({
-  id: crypto.randomUUID() as string, name: "AWS Development", region: "us-east-1", auth: "default" as AuthMethod,
+  id: crypto.randomUUID() as string, name: "AWS Development", engine: "dynamodb" as Engine, connectionString: "", database: "", host: "", port: 27017, tlsEnabled: true, region: "us-east-1", auth: "default" as AuthMethod,
   profile: "default", accessKeyId: "", secretAccessKey: "", sessionToken: "", endpoint: "",
   environment: "development" as Environment, tlsCaCertificate: "", allowProductionWrites: false,
   sshEnabled: false, sshHost: "", sshPort: 22, sshUsername: "", sshTargetHost: "127.0.0.1",
@@ -17,7 +17,7 @@ const blank = () => ({
 });
 type Form = ReturnType<typeof blank>;
 const fromSaved = (c: SavedConnection): Form => ({
-  ...blank(), id: c.id, name: c.name, region: c.region, auth: c.auth, profile: c.profile ?? "default",
+  ...blank(), id: c.id, name: c.name, engine: c.engine, database: c.database ?? "", host: c.host ?? "", port: c.port ?? 27017, tlsEnabled: c.tlsEnabled ?? true, region: c.region, auth: c.auth, profile: c.profile ?? "default",
   endpoint: c.endpoint ?? "", environment: c.environment, tlsCaCertificate: c.tlsCaCertificate ?? "",
   sshEnabled: !!c.ssh, sshHost: c.ssh?.host ?? "", sshPort: c.ssh?.port ?? 22,
   sshUsername: c.ssh?.username ?? "", sshTargetHost: c.ssh?.targetHost ?? "127.0.0.1",
@@ -28,6 +28,7 @@ const fromSaved = (c: SavedConnection): Form => ({
 });
 const configFromSaved = (c: SavedConnection): ConnectionConfig => ({
   id: c.id, name: c.name, engine: c.engine, region: c.region, auth: c.auth,
+  database: c.database, host: c.host, port: c.port, tlsEnabled: c.tlsEnabled,
   profile: c.profile, endpoint: c.endpoint, environment: c.environment, tlsCaCertificate: c.tlsCaCertificate,
   ssh: c.ssh, readOnly: c.readOnly, allowSchemaChanges: c.allowSchemaChanges,
 });
@@ -45,11 +46,12 @@ function parsePortableConnections(value: unknown): PortableConnections {
   const connections = document.connections.map((value, index): PortableConnection => {
     if (!value || typeof value !== "object") throw new Error(`Connection ${index + 1} is invalid.`);
     const c = value as Record<string, unknown>;
-    if (typeof c.name !== "string" || !c.name.trim() || c.engine !== "dynamodb" || typeof c.region !== "string" || !c.region.trim()) {
-      throw new Error(`Connection ${index + 1} needs a name, DynamoDB engine, and region.`);
+    if (typeof c.name !== "string" || !c.name.trim() || (c.engine !== "dynamodb" && c.engine !== "mongodb") || typeof c.region !== "string" || !c.region.trim()) {
+      throw new Error(`Connection ${index + 1} needs a name, supported engine, and region.`);
     }
     const auth = c.auth;
-    if (auth !== "default" && auth !== "profile" && auth !== "keys" && auth !== "local") throw new Error(`Connection ${index + 1} has an unsupported authentication method.`);
+    if (auth !== "default" && auth !== "profile" && auth !== "keys" && auth !== "local" && auth !== "uri") throw new Error(`Connection ${index + 1} has an unsupported authentication method.`);
+    if ((c.engine === "mongodb") !== (auth === "uri")) throw new Error(`Connection ${index + 1} has an authentication method that does not match its engine.`);
     if (typeof c.readOnly !== "boolean" || typeof c.allowSchemaChanges !== "boolean") throw new Error(`Connection ${index + 1} has invalid access settings.`);
     if (c.profile !== undefined && typeof c.profile !== "string") throw new Error(`Connection ${index + 1} has an invalid profile.`);
     if (c.endpoint !== undefined && typeof c.endpoint !== "string") throw new Error(`Connection ${index + 1} has an invalid endpoint.`);
@@ -83,7 +85,11 @@ function parsePortableConnections(value: unknown): PortableConnections {
       };
     }
     return {
-      name: c.name.trim(), engine: "dynamodb", region: c.region, auth, environment,
+      name: c.name.trim(), engine: c.engine, region: c.region, auth, environment,
+      ...(typeof c.database === "string" ? { database: c.database } : {}),
+      ...(typeof c.host === "string" ? { host: c.host } : {}),
+      ...(typeof c.port === "number" ? { port: c.port } : {}),
+      ...(typeof c.tlsEnabled === "boolean" ? { tlsEnabled: c.tlsEnabled } : {}),
       ...(typeof c.profile === "string" ? { profile: c.profile } : {}),
       ...(typeof c.endpoint === "string" ? { endpoint: c.endpoint } : {}),
       ...(typeof c.tlsCaCertificate === "string" ? { tlsCaCertificate: c.tlsCaCertificate } : {}),
@@ -111,7 +117,8 @@ export function ConnectionDialog() {
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const pick = (c: SavedConnection) => { setF(fromSaved(c)); setError(null); setNotice(null); setPicked(true); };
   const toConfig = (): ConnectionConfig => ({
-    id: f.id, name: f.name, engine: "dynamodb", region: f.region, auth: f.auth,
+    id: f.id, name: f.name, engine: f.engine, region: f.region, auth: f.engine === "mongodb" ? "uri" : f.auth,
+    ...(f.engine === "mongodb" ? { connectionString: f.connectionString || undefined, database: f.database || undefined, host: f.host || undefined, port: f.port, tlsEnabled: f.tlsEnabled } : {}),
     profile: f.profile, accessKeyId: f.accessKeyId, secretAccessKey: f.secretAccessKey,
     sessionToken: f.sessionToken, endpoint: f.sshEnabled ? undefined : f.endpoint, environment: f.environment,
     tlsCaCertificate: f.tlsCaCertificate || undefined, allowProductionWrites: f.allowProductionWrites,
@@ -125,12 +132,14 @@ export function ConnectionDialog() {
   });
 
   const doConnect = async (form?: ConnectionConfig) => {
+    if (!form && f.engine === "mongodb" && f.connectionString && !canStoreSecrets && remember) { setError("Secure storage is unavailable. Uncheck Remember this connection to connect without persisting the MongoDB URI."); return; }
     setBusy(true); setError(null); setNotice(null);
     const err = await connect(form ?? toConfig(), remember);
     setBusy(false);
     if (err) setError(err);
   };
   const doSave = async () => {
+    if (f.engine === "mongodb" && f.connectionString && !canStoreSecrets) { setError("Secure storage is unavailable, so this MongoDB URI cannot be saved. Configure STUDIO_SECRET or connect without remembering the profile."); return; }
     setBusy(true); setError(null);
     const err = await saveConn(toConfig());
     setBusy(false);
@@ -157,8 +166,8 @@ export function ConnectionDialog() {
     setNotice("Connection duplicated. Stored credentials were kept encrypted.");
   };
   const doExport = () => {
-    const connections: PortableConnection[] = saved.map(({ name, engine, region, auth, profile, endpoint, environment, tlsCaCertificate, ssh, readOnly, allowSchemaChanges }) => ({
-      name, engine, region, auth, environment, ...(profile ? { profile } : {}), ...(endpoint ? { endpoint } : {}),
+    const connections: PortableConnection[] = saved.map(({ name, engine, region, auth, profile, endpoint, database, host, port, tlsEnabled, environment, tlsCaCertificate, ssh, readOnly, allowSchemaChanges }) => ({
+      name, engine, region, auth, database, host, port, tlsEnabled, environment, ...(profile ? { profile } : {}), ...(endpoint ? { endpoint } : {}),
       ...(tlsCaCertificate ? { tlsCaCertificate } : {}), ...(ssh ? { ssh: portableSsh(ssh) } : {}),
       readOnly, allowSchemaChanges,
     }));
@@ -193,7 +202,8 @@ export function ConnectionDialog() {
         added++;
       }
       const needsKeys = imported.connections.some((c) => c.auth === "keys");
-      setNotice(`Imported ${added} connection${added === 1 ? "" : "s"}${needsKeys ? ". Access-key credentials are not in the file; enter them before connecting." : "."}`);
+      const needsMongoUri = imported.connections.some((c) => c.engine === "mongodb");
+      setNotice(`Imported ${added} connection${added === 1 ? "" : "s"}${needsKeys ? ". Access-key credentials are not in the file; enter them before connecting." : ""}${needsMongoUri ? ". MongoDB URIs are intentionally excluded from exports; re-enter the URI before connecting." : "."}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -202,7 +212,7 @@ export function ConnectionDialog() {
     }
   };
 
-  const keysNeeded = f.auth === "keys" && !(existing?.hasAccessKeySecret && canStoreSecrets);
+  const keysNeeded = f.engine === "dynamodb" && f.auth === "keys" && !(existing?.hasAccessKeySecret && canStoreSecrets);
 
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-black/50">
@@ -239,19 +249,28 @@ export function ConnectionDialog() {
           <form onSubmit={(e) => { e.preventDefault(); doConnect(); }} className="flex min-h-0 flex-col">
             <div className="min-h-0 flex-1 space-y-2.5 overflow-auto p-4">
               <label className="block"><span className="text-muted">Name</span><input className="mt-0.5 w-full" value={f.name} onChange={set("name")} /></label>
-              <div className="grid grid-cols-2 gap-3">
+              <label className="block"><span className="text-muted">Database engine</span><select className="mt-0.5 w-full" value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value as Engine, auth: e.target.value === "mongodb" ? "uri" : "default", region: e.target.value === "mongodb" ? "mongodb" : "us-east-1", sshTargetPort: e.target.value === "mongodb" ? 27017 : 8000, name: e.target.value === "mongodb" ? "MongoDB Development" : "AWS Development" })}><option value="dynamodb">Amazon DynamoDB</option><option value="mongodb">MongoDB</option></select></label>
+              {f.engine === "mongodb" ? (
+                <div className="space-y-2 rounded-sm border border-border bg-raised/40 p-3">
+                  <label className="block"><span className="text-muted">MongoDB connection URI</span><input type="password" autoComplete="off" className="mt-0.5 w-full font-mono text-[11px]" placeholder={existing?.hasSecret && canStoreSecrets ? "Stored securely. Leave blank to keep" : "mongodb://host:27017/database"} value={f.connectionString} onChange={set("connectionString")} /></label>
+                  <div className="text-[11px] text-muted">Credentials embedded in the URI are encrypted by the backend and never returned to the renderer. { !canStoreSecrets ? "Secure storage is unavailable; the URI will not be persisted when you save this profile." : ""}</div>
+                  <div className="grid grid-cols-2 gap-3"><label><span className="text-muted">Host (optional when URI supplied)</span><input className="mt-0.5 w-full" value={f.host} onChange={set("host")} placeholder="localhost" /></label><label><span className="text-muted">Port</span><input type="number" min={1} max={65535} className="mt-0.5 w-full" value={f.port} onChange={(e) => setF({ ...f, port: Number(e.target.value) })} /></label></div>
+                  <label className="block"><span className="text-muted">Database</span><input className="mt-0.5 w-full" value={f.database} onChange={set("database")} placeholder="myDatabase" /></label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={f.tlsEnabled} onChange={(e) => setF({ ...f, tlsEnabled: e.target.checked })} />Require TLS</label>
+                </div>
+              ) : (<div className="grid grid-cols-2 gap-3">
                 <label><span className="text-muted">Region</span><select className="mt-0.5 w-full" value={f.region} onChange={set("region")}>{REGIONS.map((r) => <option key={r}>{r}</option>)}</select></label>
                 <label><span className="text-muted">Authentication</span>
                   <select className="mt-0.5 w-full" value={f.auth} onChange={set("auth")}>{(Object.keys(AUTH_LABEL) as AuthMethod[]).map((a) => <option key={a} value={a}>{AUTH_LABEL[a]}</option>)}</select>
                 </label>
-              </div>
+              </div>)}
               <label className="block"><span className="text-muted">Environment</span>
                 <select className="mt-0.5 w-full" value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value as Environment, allowProductionWrites: false })}>
                   <option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option>
                 </select>
               </label>
-              {f.auth === "profile" && <label className="block"><span className="text-muted">Profile name</span><input className="mt-0.5 w-full" value={f.profile} onChange={set("profile")} /></label>}
-              {f.auth === "keys" && (
+              {f.engine === "dynamodb" && f.auth === "profile" && <label className="block"><span className="text-muted">Profile name</span><input className="mt-0.5 w-full" value={f.profile} onChange={set("profile")} /></label>}
+              {f.engine === "dynamodb" && f.auth === "keys" && (
                 <>
                   <label className="block"><span className="text-muted">Access key ID</span><input className="mt-0.5 w-full" autoComplete="off" placeholder={existing?.hasSecret ? "Stored. Leave blank to keep" : ""} value={f.accessKeyId} onChange={set("accessKeyId")} /></label>
                   <label className="block"><span className="text-muted">Secret access key</span><input className="mt-0.5 w-full" type="password" autoComplete="off" placeholder={existing?.hasSecret ? "Stored. Leave blank to keep" : ""} value={f.secretAccessKey} onChange={set("secretAccessKey")} /></label>
@@ -259,8 +278,8 @@ export function ConnectionDialog() {
                   {!canStoreSecrets && <div className="rounded-sm bg-raised px-2 py-1 text-[12px] text-muted">Keys can't be stored on this system, so you'll re-enter them each time. In Docker, set STUDIO_SECRET to enable encrypted storage.</div>}
                 </>
               )}
-              {!f.sshEnabled && (f.auth === "local" || f.endpoint) && <label className="block"><span className="text-muted">Endpoint</span><input className="mt-0.5 w-full" placeholder="http://localhost:8000 or https://…" value={f.endpoint} onChange={set("endpoint")} /></label>}
-              {!f.sshEnabled && f.auth !== "local" && !f.endpoint && <button type="button" className="text-[12px] text-accent" onClick={() => setF({ ...f, endpoint: "http://localhost:8000" })}>Use custom endpoint</button>}
+              {f.engine === "dynamodb" && !f.sshEnabled && (f.auth === "local" || f.endpoint) && <label className="block"><span className="text-muted">Endpoint</span><input className="mt-0.5 w-full" placeholder="http://localhost:8000 or https://…" value={f.endpoint} onChange={set("endpoint")} /></label>}
+              {f.engine === "dynamodb" && !f.sshEnabled && f.auth !== "local" && !f.endpoint && <button type="button" className="text-[12px] text-accent" onClick={() => setF({ ...f, endpoint: "http://localhost:8000" })}>Use custom endpoint</button>}
               <div className="space-y-1">
                 <label className="block"><span className="text-muted">Custom TLS CA certificate <span className="text-[11px]">(optional PEM)</span></span>
                   <textarea rows={3} className="mt-0.5 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----" value={f.tlsCaCertificate} onChange={(e) => setF({ ...f, tlsCaCertificate: e.target.value })} />
@@ -306,7 +325,7 @@ export function ConnectionDialog() {
             <div className="flex justify-end gap-2 border-t border-border p-2">
               {connection && <button type="button" onClick={() => setShowConnect(false)} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Close</button>}
               <button type="button" onClick={doSave} disabled={busy || !f.name.trim()} className="rounded-sm border border-border px-4 py-1.5 hover:bg-raised">Save</button>
-              <button disabled={busy || (keysNeeded && (!f.accessKeyId || !f.secretAccessKey))} className="rounded-sm bg-accent px-4 py-1.5 text-white">{busy ? "Connecting…" : "Connect"}</button>
+              <button disabled={busy || (keysNeeded && (!f.accessKeyId || !f.secretAccessKey)) || (f.engine === "mongodb" && !f.connectionString.trim() && (!f.host.trim() || !f.database.trim()))} className="rounded-sm bg-accent px-4 py-1.5 text-white">{busy ? "Connecting…" : "Connect"}</button>
             </div>
           </form>
         </div>

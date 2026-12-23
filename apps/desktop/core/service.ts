@@ -30,13 +30,18 @@ const SshTunnelSchema = z.object({
 const ConnectionSchema = z.object({
   id: z.string(),
   name: z.string().min(1, "Give the connection a name"),
-  engine: z.literal("dynamodb"),
+  engine: z.enum(["dynamodb", "mongodb"]),
   region: z.string().min(1, "Region is required"),
-  auth: z.enum(["profile", "keys", "local", "default"]),
+  auth: z.enum(["profile", "keys", "local", "default", "uri"]),
   profile: opt,
   accessKeyId: opt,
   secretAccessKey: opt,
   sessionToken: opt,
+  connectionString: z.string().max(4096).optional(),
+  database: z.string().trim().max(255).optional(),
+  host: z.string().trim().max(253).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  tlsEnabled: z.boolean().optional(),
   endpoint: opt,
   environment: z.enum(["development", "staging", "production"]).default("development"),
   tlsCaCertificate: z.string().max(262144).optional(),
@@ -45,6 +50,22 @@ const ConnectionSchema = z.object({
   readOnly: z.boolean().optional(),
   allowSchemaChanges: z.boolean().optional(),
 }).superRefine((c, ctx) => {
+  if (c.engine === "mongodb") {
+    if (c.auth !== "uri") ctx.addIssue({ code: "custom", path: ["auth"], message: "MongoDB connections must use URI authentication." });
+    if (c.connectionString) {
+      try {
+        const parsed = new URL(c.connectionString);
+        if (parsed.protocol !== "mongodb:" && parsed.protocol !== "mongodb+srv:") throw new Error("scheme");
+      } catch { ctx.addIssue({ code: "custom", path: ["connectionString"], message: "Enter a valid mongodb:// or mongodb+srv:// connection URI." }); }
+    } else if (!c.host?.trim() || !c.database?.trim()) {
+      ctx.addIssue({ code: "custom", path: ["connectionString"], message: "Enter a MongoDB connection URI, or provide both a host and database." });
+    }
+  } else if (c.auth === "uri") {
+    ctx.addIssue({ code: "custom", path: ["auth"], message: "URI authentication is only available for MongoDB." });
+  }
+  if (c.engine === "mongodb" && c.tlsCaCertificate && c.tlsEnabled === false) {
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "Enable TLS before supplying a custom MongoDB CA certificate." });
+  }
   if (c.tlsCaCertificate && !c.tlsCaCertificate.includes("-----BEGIN CERTIFICATE-----")) {
     ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
   }
@@ -215,7 +236,7 @@ const wrap = async <T>(fn: () => Promise<T>): Promise<Result<T>> => {
 export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   openConnection: (raw) =>
     wrap(async () => {
-      const config = withStoredSecrets(ConnectionSchema.parse(raw) as ConnectionConfig); // fills in stored keys when the UI sent none
+      const config = ConnectionSchema.parse(withStoredSecrets(raw)) as ConnectionConfig; // restore privileged secrets before validating saved profiles
       if (config.auth === "keys" && (!config.accessKeyId || !config.secretAccessKey)) throw new Error("Access key ID and secret access key are both required.");
       const who: Conn = { id: config.id, name: config.name, region: config.region };
       let next: DatabaseAdapter | undefined;
@@ -229,11 +250,11 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
         allowSchema = !readOnly && config.allowSchemaChanges === true;
         current = who;
         keyCache.clear();
-        const { id, name, engine, region, endpoint } = config;
+        const { id, name, engine, region, endpoint, database, host, port, tlsEnabled } = config;
         const mode = readOnly ? "read-only" : allowSchema ? "read/write + schema changes" : "read/write";
         // Only the auth *method* is logged, never keys or tokens.
         record({ kind: "connection.open", summary: `Connected to ${name} (${region}${endpoint ? `, ${endpoint}` : ""}) as ${mode}`, ok: true, details: { auth: config.auth, readOnly, allowSchemaChanges: allowSchema, endpoint } }, who);
-        return { summary: { id, name, engine, region, endpoint, environment: config.environment, ssh: config.ssh ? {
+        return { summary: { id, name, engine, region, endpoint, database, host, port, tlsEnabled, environment: config.environment, ssh: config.ssh ? {
           host: config.ssh.host, port: config.ssh.port, username: config.ssh.username,
           targetHost: config.ssh.targetHost, targetPort: config.ssh.targetPort, hostFingerprint: config.ssh.hostFingerprint,
           auth: config.ssh.auth, tls: config.ssh.tls, tlsServerName: config.ssh.tlsServerName,
