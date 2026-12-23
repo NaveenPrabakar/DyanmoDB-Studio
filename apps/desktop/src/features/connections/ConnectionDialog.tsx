@@ -118,7 +118,7 @@ export function ConnectionDialog() {
   const pick = (c: SavedConnection) => { setF(fromSaved(c)); setError(null); setNotice(null); setPicked(true); };
   const toConfig = (): ConnectionConfig => ({
     id: f.id, name: f.name, engine: f.engine, region: f.region, auth: f.engine === "mongodb" ? "uri" : f.auth,
-    connectionString: f.connectionString || undefined, database: f.database || undefined, host: f.host || undefined, port: f.port, tlsEnabled: f.tlsEnabled,
+    ...(f.engine === "mongodb" ? { connectionString: f.connectionString || undefined, database: f.database || undefined, host: f.host || undefined, port: f.port, tlsEnabled: f.tlsEnabled } : {}),
     profile: f.profile, accessKeyId: f.accessKeyId, secretAccessKey: f.secretAccessKey,
     sessionToken: f.sessionToken, endpoint: f.sshEnabled ? undefined : f.endpoint, environment: f.environment,
     tlsCaCertificate: f.tlsCaCertificate || undefined, allowProductionWrites: f.allowProductionWrites,
@@ -132,12 +132,14 @@ export function ConnectionDialog() {
   });
 
   const doConnect = async (form?: ConnectionConfig) => {
+    if (!form && f.engine === "mongodb" && f.connectionString && !canStoreSecrets && remember) { setError("Secure storage is unavailable. Uncheck Remember this connection to connect without persisting the MongoDB URI."); return; }
     setBusy(true); setError(null); setNotice(null);
     const err = await connect(form ?? toConfig(), remember);
     setBusy(false);
     if (err) setError(err);
   };
   const doSave = async () => {
+    if (f.engine === "mongodb" && f.connectionString && !canStoreSecrets) { setError("Secure storage is unavailable, so this MongoDB URI cannot be saved. Configure STUDIO_SECRET or connect without remembering the profile."); return; }
     setBusy(true); setError(null);
     const err = await saveConn(toConfig());
     setBusy(false);
@@ -200,7 +202,8 @@ export function ConnectionDialog() {
         added++;
       }
       const needsKeys = imported.connections.some((c) => c.auth === "keys");
-      setNotice(`Imported ${added} connection${added === 1 ? "" : "s"}${needsKeys ? ". Access-key credentials are not in the file; enter them before connecting." : "."}`);
+      const needsMongoUri = imported.connections.some((c) => c.engine === "mongodb");
+      setNotice(`Imported ${added} connection${added === 1 ? "" : "s"}${needsKeys ? ". Access-key credentials are not in the file; enter them before connecting." : ""}${needsMongoUri ? ". MongoDB URIs are intentionally excluded from exports; re-enter the URI before connecting." : "."}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
