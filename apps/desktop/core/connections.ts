@@ -6,8 +6,8 @@ import type { ConnectionConfig, SavedConnection, SavedSshTunnel } from "@nosql-s
 /** Encrypts the access keys at rest. Electron backs it with the OS keychain, the web server with a passphrase. */
 export interface SecretBox { readonly available: boolean; encrypt(plain: string): string; decrypt(cipher: string): string }
 
-type SecretFields = "accessKeyId" | "secretAccessKey" | "sessionToken";
-type ConnectionSecrets = { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string };
+type SecretFields = "accessKeyId" | "secretAccessKey" | "sessionToken" | "connectionString";
+type ConnectionSecrets = { accessKeyId?: string; secretAccessKey?: string; sessionToken?: string; connectionString?: string };
 type StoredConnection = Omit<ConnectionConfig, SecretFields | "ssh" | "allowProductionWrites"> & {
   ssh?: SavedSshTunnel; secrets?: string; hasAccessKeySecret?: boolean;
 };
@@ -68,6 +68,7 @@ export function withStoredSecrets(c: ConnectionConfig): ConnectionConfig {
     const secrets = JSON.parse(box.decrypt(stored.secrets)) as ConnectionSecrets;
     return {
       ...c,
+      ...(c.engine === "mongodb" && !c.connectionString && secrets.connectionString ? { connectionString: secrets.connectionString } : {}),
       ...(c.auth === "keys" && !c.accessKeyId ? {
         accessKeyId: secrets.accessKeyId, secretAccessKey: secrets.secretAccessKey, sessionToken: secrets.sessionToken,
       } : {}),
@@ -78,12 +79,15 @@ export function withStoredSecrets(c: ConnectionConfig): ConnectionConfig {
 export function saveConnection(c: ConnectionConfig): void {
   const list = read();
   const prev = list.find((r) => r.id === c.id);
-  const { accessKeyId, secretAccessKey, sessionToken, ssh, allowProductionWrites: _sessionUnlock, ...rest } = c;
+  const { accessKeyId, secretAccessKey, sessionToken, connectionString, ssh, allowProductionWrites: _sessionUnlock, ...rest } = c;
   const previous = prev?.secrets && box.available ? JSON.parse(box.decrypt(prev.secrets)) as ConnectionSecrets : undefined;
   const secrets: ConnectionSecrets = { ...(previous ?? {}) };
 
-  if (c.auth !== "keys") {
+  if (c.engine === "mongodb") {
     delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken;
+    if (connectionString) secrets.connectionString = connectionString;
+  } else if (c.auth !== "keys") {
+    delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken; delete secrets.connectionString;
   } else if (accessKeyId && secretAccessKey) {
     secrets.accessKeyId = accessKeyId;
     secrets.secretAccessKey = secretAccessKey;
