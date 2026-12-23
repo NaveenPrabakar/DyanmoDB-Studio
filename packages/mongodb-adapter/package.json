@@ -4,7 +4,7 @@
   "private": true,
   "main": "src/index.ts",
   "dependencies": {
-    "mongodb": "^6.20.0",
+    "mongodb": "^8.0.0",
     "@nosql-studio/database-core": "*",
     "@nosql-studio/shared-types": "*"
   }
