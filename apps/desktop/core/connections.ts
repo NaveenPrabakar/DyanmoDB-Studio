@@ -52,6 +52,7 @@ const write = (connections: StoredConnection[]) => {
 
 const toSaved = (r: StoredConnection): SavedConnection => ({
   id: r.id, name: r.name, engine: r.engine, region: r.region, auth: r.auth,
+  database: r.database, host: r.host, port: r.port, tlsEnabled: r.tlsEnabled,
   profile: r.profile, endpoint: r.endpoint, environment: r.environment ?? "development", tlsCaCertificate: r.tlsCaCertificate,
   ssh: r.ssh, readOnly: r.readOnly ?? true, allowSchemaChanges: r.allowSchemaChanges ?? false, hasSecret: !!r.secrets,
   hasAccessKeySecret: r.hasAccessKeySecret ?? (r.auth === "keys" && !!r.secrets),
