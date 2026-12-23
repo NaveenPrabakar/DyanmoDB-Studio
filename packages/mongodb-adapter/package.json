@@ -1,0 +1,11 @@
+{
+  "name": "@nosql-studio/mongodb-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "mongodb": "^6.20.0",
+    "@nosql-studio/database-core": "*",
+    "@nosql-studio/shared-types": "*"
+  }
+}
