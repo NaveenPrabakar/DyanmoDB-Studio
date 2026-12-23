@@ -235,7 +235,6 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
     wrap(async () => {
       const config = ConnectionSchema.parse(withStoredSecrets(raw)) as ConnectionConfig; // restore privileged secrets before validating saved profiles
       if (config.auth === "keys" && (!config.accessKeyId || !config.secretAccessKey)) throw new Error("Access key ID and secret access key are both required.");
-      if (config.engine === "mongodb" && !config.connectionString) throw new Error("MongoDB connection URI is required before connecting.");
       const who: Conn = { id: config.id, name: config.name, region: config.region };
       let next: DatabaseAdapter | undefined;
       try {
