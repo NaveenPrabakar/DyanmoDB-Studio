@@ -51,6 +51,7 @@ function parsePortableConnections(value: unknown): PortableConnections {
     }
     const auth = c.auth;
     if (auth !== "default" && auth !== "profile" && auth !== "keys" && auth !== "local" && auth !== "uri") throw new Error(`Connection ${index + 1} has an unsupported authentication method.`);
+    if ((c.engine === "mongodb") !== (auth === "uri")) throw new Error(`Connection ${index + 1} has an authentication method that does not match its engine.`);
     if (typeof c.readOnly !== "boolean" || typeof c.allowSchemaChanges !== "boolean") throw new Error(`Connection ${index + 1} has invalid access settings.`);
     if (c.profile !== undefined && typeof c.profile !== "string") throw new Error(`Connection ${index + 1} has an invalid profile.`);
     if (c.endpoint !== undefined && typeof c.endpoint !== "string") throw new Error(`Connection ${index + 1} has an invalid endpoint.`);
@@ -245,11 +246,11 @@ export function ConnectionDialog() {
           <form onSubmit={(e) => { e.preventDefault(); doConnect(); }} className="flex min-h-0 flex-col">
             <div className="min-h-0 flex-1 space-y-2.5 overflow-auto p-4">
               <label className="block"><span className="text-muted">Name</span><input className="mt-0.5 w-full" value={f.name} onChange={set("name")} /></label>
-              <label className="block"><span className="text-muted">Database engine</span><select className="mt-0.5 w-full" value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value as Engine, auth: e.target.value === "mongodb" ? "uri" : "default", region: e.target.value === "mongodb" ? "mongodb" : "us-east-1", name: e.target.value === "mongodb" ? "MongoDB Development" : "AWS Development" })}><option value="dynamodb">Amazon DynamoDB</option><option value="mongodb">MongoDB</option></select></label>
+              <label className="block"><span className="text-muted">Database engine</span><select className="mt-0.5 w-full" value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value as Engine, auth: e.target.value === "mongodb" ? "uri" : "default", region: e.target.value === "mongodb" ? "mongodb" : "us-east-1", sshTargetPort: e.target.value === "mongodb" ? 27017 : 8000, name: e.target.value === "mongodb" ? "MongoDB Development" : "AWS Development" })}><option value="dynamodb">Amazon DynamoDB</option><option value="mongodb">MongoDB</option></select></label>
               {f.engine === "mongodb" ? (
                 <div className="space-y-2 rounded-sm border border-border bg-raised/40 p-3">
-                  <label className="block"><span className="text-muted">MongoDB connection URI</span><input type="password" autoComplete="off" className="mt-0.5 w-full font-mono text-[11px]" placeholder={existing?.hasSecret ? "Stored securely. Leave blank to keep" : "mongodb://host:27017/database"} value={f.connectionString} onChange={set("connectionString")} /></label>
-                  <div className="text-[11px] text-muted">Credentials embedded in the URI are encrypted by the backend and never returned to the renderer.</div>
+                  <label className="block"><span className="text-muted">MongoDB connection URI</span><input type="password" autoComplete="off" className="mt-0.5 w-full font-mono text-[11px]" placeholder={existing?.hasSecret && canStoreSecrets ? "Stored securely. Leave blank to keep" : "mongodb://host:27017/database"} value={f.connectionString} onChange={set("connectionString")} /></label>
+                  <div className="text-[11px] text-muted">Credentials embedded in the URI are encrypted by the backend and never returned to the renderer. { !canStoreSecrets ? "Secure storage is unavailable; the URI will not be persisted when you save this profile." : ""}</div>
                   <div className="grid grid-cols-2 gap-3"><label><span className="text-muted">Host (optional when URI supplied)</span><input className="mt-0.5 w-full" value={f.host} onChange={set("host")} placeholder="localhost" /></label><label><span className="text-muted">Port</span><input type="number" min={1} max={65535} className="mt-0.5 w-full" value={f.port} onChange={(e) => setF({ ...f, port: Number(e.target.value) })} /></label></div>
                   <label className="block"><span className="text-muted">Database</span><input className="mt-0.5 w-full" value={f.database} onChange={set("database")} placeholder="myDatabase" /></label>
                   <label className="flex items-center gap-2"><input type="checkbox" checked={f.tlsEnabled} onChange={(e) => setF({ ...f, tlsEnabled: e.target.checked })} />Require TLS</label>
