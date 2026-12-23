@@ -98,12 +98,12 @@ export class MongoDbAdapter implements DatabaseAdapter {
     return unsupported("vector search");
   }
   async getItem(table: string, key: Item): Promise<Item | null> {
-    const item = await this.collection(table).findOne(asDocument(key));
+    const item = await this.collection(table).findOne(asDocument(key) as never);
     return item ? fromDocument(item) : null;
   }
   async putItem(table: string, item: Item): Promise<void> {
     if (item._id === undefined) await this.collection(table).insertOne(asDocument(item));
-    else await this.collection(table).replaceOne({ _id: item._id }, asDocument(item), { upsert: true });
+    else await this.collection(table).replaceOne({ _id: item._id } as never, asDocument(item), { upsert: true });
   }
   async deleteItem(table: string, key: Item): Promise<void> {
     const result = await this.collection(table).deleteOne(asDocument(key));
@@ -125,7 +125,7 @@ export class MongoDbAdapter implements DatabaseAdapter {
       if (!items.length) return { written: 0, failed: 0 };
       const result = await this.collection(table).bulkWrite(items.map((item) => ({
         replaceOne: { filter: item._id === undefined ? { _id: { $exists: false } } : { _id: item._id }, replacement: asDocument(item), upsert: true },
-      })), { ordered: false });
+      })) as never, { ordered: false });
       return { written: result.upsertedCount + result.modifiedCount, failed: 0 };
     } catch (error) {
       return { written: 0, failed: items.length, firstError: safeMessage(error) };
