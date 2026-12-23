@@ -87,12 +87,15 @@ export function saveConnection(c: ConnectionConfig): void {
   if (c.engine === "mongodb") {
     delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken;
     if (connectionString) secrets.connectionString = connectionString;
-  } else if (c.auth !== "keys") {
-    delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken; delete secrets.connectionString;
-  } else if (accessKeyId && secretAccessKey) {
-    secrets.accessKeyId = accessKeyId;
-    secrets.secretAccessKey = secretAccessKey;
-    if (sessionToken) secrets.sessionToken = sessionToken; else delete secrets.sessionToken;
+  } else {
+    delete secrets.connectionString;
+    if (c.auth !== "keys") {
+      delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken;
+    } else if (accessKeyId && secretAccessKey) {
+      secrets.accessKeyId = accessKeyId;
+      secrets.secretAccessKey = secretAccessKey;
+      if (sessionToken) secrets.sessionToken = sessionToken; else delete secrets.sessionToken;
+    }
   }
 
   let encrypted = prev?.secrets && !box.available ? prev.secrets : undefined;
