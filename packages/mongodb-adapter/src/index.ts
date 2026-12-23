@@ -1,0 +1,147 @@
+import { MongoClient, type Collection, type Db, type Document } from "mongodb";
+import type { DatabaseAdapter } from "@nosql-studio/database-core";
+import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+
+const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
+const asDocument = (value: Item): Document => value as Document;
+const fromDocument = (value: Document): Item => value as Item;
+const safeMessage = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error);
+  const message = error.message.replace(/mongodb(?:\+srv)?:\/\/[^\s]+/gi, "MongoDB connection URI");
+  return `MongoDB operation failed: ${message}`;
+};
+
+export class MongoDbAdapter implements DatabaseAdapter {
+  readonly engine = "mongodb" as const;
+  private client: MongoClient | null = null;
+  private database: Db | null = null;
+
+  async connect(config: ConnectionConfig): Promise<void> {
+    if (this.client) await this.disconnect();
+    const uri = config.connectionString?.trim() ||
+      (config.host && config.database ? `mongodb://${config.host}:${config.port ?? 27017}/${encodeURIComponent(config.database)}` : "");
+    if (!uri) throw new Error("A MongoDB connection URI, or host and database, is required.");
+    let client: MongoClient | null = null;
+    try {
+      client = new MongoClient(uri, {
+        ...(config.tlsEnabled === false ? { tls: false } : {}),
+        ...(config.tlsCaCertificate ? { tlsCAFile: undefined, tlsCA: config.tlsCaCertificate } : {}),
+        serverSelectionTimeoutMS: 10000,
+      });
+      await client.connect();
+      const db = config.database ? client.db(config.database) : client.db();
+      await db.command({ ping: 1 });
+      this.client = client;
+      this.database = db;
+    } catch (error) {
+      await client?.close().catch(() => undefined);
+      throw new Error(safeMessage(error), { cause: error });
+    }
+  }
+
+  private get db(): Db {
+    if (!this.client || !this.database) throw new Error("Not connected to MongoDB.");
+    return this.database;
+  }
+  private collection(name: string): Collection<Document> {
+    if (!name?.trim()) throw new Error("A collection name is required.");
+    return this.db.collection(name);
+  }
+
+  async listTables(): Promise<string[]> {
+    return (await this.db.listCollections({}, { nameOnly: true }).toArray()).map((entry) => entry.name).sort();
+  }
+
+  async describeTable(name: string): Promise<TableDetails> {
+    const collection = this.collection(name);
+    const [indexes, stats] = await Promise.all([
+      collection.listIndexes().toArray(),
+      this.db.command({ collStats: name }).catch(() => ({} as Document)),
+    ]);
+    const keys = indexes.filter((index) => index.name !== "_id_").flatMap((index) =>
+      Object.keys(index.key ?? {}).map((key) => ({ name: key, type: "HASH" as const, attrType: "MIXED" })));
+    return {
+      name, status: "READY", itemCount: typeof stats.count === "number" ? stats.count : undefined,
+      sizeBytes: typeof stats.storageSize === "number" ? stats.storageSize : undefined,
+      attributes: [...new Map(keys.map((key) => [key.name, { name: key.name, type: "S" as const }])).values()],
+      keys: indexes.find((index) => index.name === "_id_") ? [{ name: "_id", type: "HASH", attrType: "MIXED" }] : [],
+      indexes: indexes.filter((index) => index.name !== "_id_").map((index) => ({
+        name: index.name ?? "unnamed", kind: "GSI" as const,
+        keys: Object.entries(index.key ?? {}).map(([key, direction]) => ({ name: key, type: "HASH" as const, attrType: String(direction) })),
+        projection: index.expireAfterSeconds === undefined ? "ALL" : "TTL",
+      })),
+      vectorIndexes: [],
+    };
+  }
+
+  async queryItems(request: ItemsRequest): Promise<ItemsPage> {
+    const started = Date.now();
+    let filter: Document = {};
+    if (request.filter?.trim()) {
+      try { filter = JSON.parse(request.filter) as Document; }
+      catch { throw new Error("MongoDB filters must be valid JSON documents."); }
+    }
+    if (request.mode === "query" && request.keyCondition?.trim()) {
+      try { filter = { ...filter, ...(JSON.parse(request.keyCondition) as Document) }; }
+      catch { throw new Error("MongoDB query conditions must be valid JSON documents."); }
+    }
+    const cursor = this.collection(request.table).find(filter)
+      .sort(request.forward === false ? { _id: -1 } : { _id: 1 })
+      .limit(Math.max(1, Math.min(request.limit || 100, 1000)));
+    if (request.startKey?._id !== undefined) cursor.filter({ _id: { $gt: request.startKey._id } });
+    const items = (await cursor.toArray()).map(fromDocument);
+    const last = items.at(-1);
+    return { items, lastKey: last?._id !== undefined ? { _id: last._id } : null, count: items.length, scannedCount: items.length, ms: Date.now() - started };
+  }
+
+  async searchVectors(_request: VectorSearchRequest): Promise<VectorSearchResponse> {
+    return unsupported("vector search");
+  }
+  async getItem(table: string, key: Item): Promise<Item | null> {
+    const item = await this.collection(table).findOne(asDocument(key));
+    return item ? fromDocument(item) : null;
+  }
+  async putItem(table: string, item: Item): Promise<void> {
+    if (item._id === undefined) await this.collection(table).insertOne(asDocument(item));
+    else await this.collection(table).replaceOne({ _id: item._id }, asDocument(item), { upsert: true });
+  }
+  async deleteItem(table: string, key: Item): Promise<void> {
+    const result = await this.collection(table).deleteOne(asDocument(key));
+    if (!result.deletedCount) throw new Error("No matching MongoDB document was found.");
+  }
+  async createTable(spec: CreateTableSpec): Promise<void> {
+    await this.db.createCollection(spec.name);
+    await this.collection(spec.name).createIndex({ [spec.partitionKey.name]: 1 }, { name: `idx_${spec.partitionKey.name}` });
+  }
+  async alterTable(_table: string, _change: TableChange): Promise<void> {
+    return unsupported("DynamoDB table schema changes, billing, TTL, and deletion protection");
+  }
+  async deleteTable(table: string): Promise<void> { await this.collection(table).drop(); }
+  async executeStatement(_request: StatementRequest): Promise<StatementResult> {
+    return unsupported("DynamoDB PartiQL statements; use the MongoDB JSON filter mode");
+  }
+  async batchPut(table: string, items: Item[], _keyNames: string[]): Promise<{ written: number; failed: number; firstError?: string }> {
+    try {
+      if (!items.length) return { written: 0, failed: 0 };
+      const result = await this.collection(table).bulkWrite(items.map((item) => ({
+        replaceOne: { filter: item._id === undefined ? { _id: { $exists: false } } : { _id: item._id }, replacement: asDocument(item), upsert: true },
+      })), { ordered: false });
+      return { written: result.upsertedCount + result.modifiedCount, failed: 0 };
+    } catch (error) {
+      return { written: 0, failed: items.length, firstError: safeMessage(error) };
+    }
+  }
+  async getRecoveryStatus(_table: string): Promise<PointInTimeRecoveryInfo> { return unsupported("point-in-time recovery"); }
+  async listBackups(_table: string): Promise<TableBackup[]> { return unsupported("managed backup discovery"); }
+  async updatePointInTimeRecovery(_table: string, _enabled: boolean): Promise<void> { return unsupported("point-in-time recovery configuration"); }
+  async createBackup(_table: string, _backupName: string): Promise<void> { return unsupported("managed backups"); }
+  async deleteBackup(_backupArn: string): Promise<void> { return unsupported("managed backup deletion"); }
+  async restoreBackup(_backupArn: string, _targetTable: string): Promise<void> { return unsupported("managed backup restore"); }
+  async restorePointInTime(_table: string, _targetTable: string, _restoreDateTime: Date): Promise<void> { return unsupported("point-in-time restore"); }
+  async disconnect(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    this.database = null;
+    await client?.close();
+  }
+}
