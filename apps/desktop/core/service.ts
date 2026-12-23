@@ -63,6 +63,9 @@ const ConnectionSchema = z.object({
   } else if (c.auth === "uri") {
     ctx.addIssue({ code: "custom", path: ["auth"], message: "URI authentication is only available for MongoDB." });
   }
+  if (c.engine === "mongodb" && c.tlsCaCertificate && c.tlsEnabled === false) {
+    ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "Enable TLS before supplying a custom MongoDB CA certificate." });
+  }
   if (c.tlsCaCertificate && !c.tlsCaCertificate.includes("-----BEGIN CERTIFICATE-----")) {
     ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "TLS CA certificate must be PEM encoded." });
   }
