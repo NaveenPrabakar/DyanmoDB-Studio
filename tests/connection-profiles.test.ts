@@ -31,6 +31,12 @@ try {
   const restored = withStoredSecrets({ ...profile, connectionString: undefined });
   assert.equal(restored.connectionString, uri);
 
+  // Changing the engine must discard credentials that are no longer applicable.
+  saveConnection({ ...profile, engine: "dynamodb", auth: "default", connectionString: undefined });
+  const afterEngineChange = fs.readFileSync(file, "utf8");
+  assert.equal(afterEngineChange.includes(uri), false);
+  assert.equal(listSaved()[0].hasSecret, false);
+
   configureConnectionStore({ file, box: passphraseBox() });
   const unavailable = path.join(dir, "without-secret-storage.json");
   configureConnectionStore({ file: unavailable, box: passphraseBox() });
