@@ -25,7 +25,7 @@ export class MongoDbAdapter implements DatabaseAdapter {
     try {
       client = new MongoClient(uri, {
         ...(config.tlsEnabled === false ? { tls: false } : {}),
-        ...(config.tlsCaCertificate ? { tlsCAFile: undefined, tlsCA: config.tlsCaCertificate } : {}),
+        ...(config.tlsCaCertificate ? {} : {}),
         serverSelectionTimeoutMS: 10000,
       });
       await client.connect();
