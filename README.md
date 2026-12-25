@@ -4,6 +4,18 @@
   <img src="./Images/logo.png" alt="NoSQL Studio logo" width="520">
 </p>
 
+## MongoDB integration tests
+
+The integration suite uses an isolated, randomly named database and removes it after the run. It requires Docker Compose and Node.js 22 or newer.
+
+```powershell
+docker compose -f tests/mongodb.compose.yml up -d --wait
+npm run test:mongodb
+docker compose -f tests/mongodb.compose.yml down
+```
+
+The pinned test service listens on `127.0.0.1:27018`. Set `MONGODB_TEST_URI` to use another local MongoDB instance. The regular `npm test` suite does not require MongoDB.
+
 <p align="center">
   <strong>A desktop and Docker workbench for DynamoDB</strong>
 </p>
