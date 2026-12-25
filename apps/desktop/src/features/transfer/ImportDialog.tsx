@@ -4,8 +4,10 @@ import type { ImportPreview, UploadInfo } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
 import { DataGrid } from "../items/DataGrid";
 import { fmtBytes, useJob } from "./useJob";
+import { useApp } from "../../stores/app";
 
 export function ImportDialog({ table, onClose, onDone }: { table: string; onClose: () => void; onDone: () => void }) {
+  const mongo = useApp((s) => s.connection?.engine === "mongodb");
   const [file, setFile] = useState<UploadInfo | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +30,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
   async function start() {
     if (!file || !preview) return;
     const n = preview.checked - preview.invalid;
-    const collision = preview.format === "sql"
+    const collision = mongo ? "Existing identifiers are skipped. New documents receive an identifier when needed." : preview.format === "sql"
       ? "PartiQL INSERT rejects items whose key already exists."
       : "Items whose key already exists will be OVERWRITTEN.";
     if (!confirm(`Write ${preview.truncated ? "at least " : ""}${n.toLocaleString()} items into "${table}"?\n\n${collision}`)) return;
@@ -47,7 +49,9 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
           <button onClick={onClose} disabled={running} className="rounded-sm p-0.5 hover:bg-border"><X size={14} /></button>
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
-          <div className="text-muted">Accepts JSON, JSON Lines, concatenated BSON documents, or one DynamoDB PartiQL INSERT INTO … VALUE statement per line. Each record must include this table's key attributes. SQL imports are restricted to INSERT statements for this table.</div>
+          <div className="text-muted">{mongo
+            ? "Accepts JSON, JSON Lines, or concatenated BSON documents. Extended JSON preserves MongoDB types. Imports insert new documents and skip duplicate identifiers."
+            : "Accepts JSON, JSON Lines, concatenated BSON documents, or one DynamoDB PartiQL INSERT INTO … VALUE statement per line. Each record must include this table's key attributes. SQL imports are restricted to INSERT statements for this table."}</div>
           <div className="flex items-center gap-3">
             <button onClick={choose} disabled={busy || running} className="flex items-center gap-1 rounded-sm border border-border bg-raised px-3 py-1.5 hover:bg-border/60"><Upload size={13} />{file ? "Choose a different file…" : "Choose file…"}</button>
             {file && <span>{file.name} <span className="text-muted">({fmtBytes(file.size)})</span></span>}
@@ -69,7 +73,7 @@ export function ImportDialog({ table, onClose, onDone }: { table: string; onClos
           {job && (
             <div className="space-y-1.5 rounded-sm border border-border bg-bg/40 p-3">
               <div>{job.state === "running" ? "Importing…" : job.state === "done" ? "Import complete" : job.state === "cancelled" ? "Cancelled" : "Import failed"}
-                {" "}<span className="text-muted">{job.rows.toLocaleString()} written{job.failed ? ` · ${job.failed.toLocaleString()} failed` : ""}</span></div>
+                {" "}<span className="text-muted">{job.rows.toLocaleString()} written{job.skipped ? ` · ${job.skipped.toLocaleString()} skipped` : ""}{job.failed ? ` · ${job.failed.toLocaleString()} failed` : ""}</span></div>
               {running && <div className="h-1.5 overflow-hidden rounded-sm bg-border"><div className="h-full w-1/3 animate-pulse bg-accent" /></div>}
               {job.note && <div className="text-[12px] text-muted">First problem: {job.note}</div>}
               {job.error && <div className="text-danger">{job.error}</div>}

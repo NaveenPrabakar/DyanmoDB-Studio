@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { Item } from "@nosql-studio/shared-types";
-import { Play, RefreshCw, Plus, Pencil, Trash2 } from "lucide-react";
+import { Play, RefreshCw, Plus, Pencil, Trash2, Upload, Download } from "lucide-react";
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { ResultViewer, type ResultView } from "../items/ResultViewer";
 import { MongoDocumentEditor } from "../items/MongoDocumentEditor";
 import { MongoAggregation } from "./MongoAggregation";
 import { MongoIndexes } from "./MongoIndexes";
+import { ImportDialog } from "../transfer/ImportDialog";
+import { ExportDialog } from "../transfer/ExportDialog";
 
 export function MongoCollectionTab({ collection }: { collection: string }) {
   const [mode, setMode] = useState<"documents" | "aggregation" | "indexes">("documents");
@@ -38,6 +40,7 @@ function MongoDocuments({ collection }: { collection: string }) {
   const [ms, setMs] = useState(0);
   const [editor, setEditor] = useState<{ original: string; isNew: boolean } | null>(null);
   const [changing, setChanging] = useState(false);
+  const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
   const cursor = useRef<string | null>(null);
   const generation = useRef(0);
 
@@ -151,6 +154,8 @@ function MongoDocuments({ collection }: { collection: string }) {
         className="flex items-center gap-1 rounded border border-border px-2 py-1"><Pencil size={13} /> {readOnly ? "View" : "Edit"}</button>
       <button disabled={readOnly || selectedId === undefined || changing} onClick={() => void openDocument(true)}
         className="flex items-center gap-1 rounded border border-border px-2 py-1"><Trash2 size={13} /> Delete</button>
+      <button disabled={readOnly} onClick={() => setTransfer("import")} className="flex items-center gap-1 rounded border border-border px-2 py-1"><Upload size={13} /> Import</button>
+      <button onClick={() => setTransfer("export")} className="flex items-center gap-1 rounded border border-border px-2 py-1"><Download size={13} /> Export</button>
       {selectedId === undefined && <span className="text-[11px] text-muted">Include _id in the projection to edit a document.</span>}
     </div>
     {error && <div role="alert" className="p-3 text-danger">{error}</div>}
@@ -160,5 +165,8 @@ function MongoDocuments({ collection }: { collection: string }) {
     </div>
     {editor && <MongoDocumentEditor initial={editor.original} isNew={editor.isNew} readOnly={readOnly}
       onSave={saveDocument} onClose={() => setEditor(null)} />}
+    {transfer === "import" && <ImportDialog table={collection} onClose={() => setTransfer(null)} onDone={() => void run()} />}
+    {transfer === "export" && <ExportDialog name={collection}
+      source={{ kind: "mongo", collection, filter, sort, projection }} onClose={() => setTransfer(null)} />}
   </div>;
 }

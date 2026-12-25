@@ -8,6 +8,8 @@ import { once } from "node:events";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { ExportFormat, ExportRequest, ImportPreview, Item, JobStatus, UploadInfo } from "@nosql-studio/shared-types";
 import { decodeBsonDocument, encodeBsonDocument, encodePartiqlInsert, parsePartiqlInsert } from "./transfer-formats";
+import { BSON } from "mongodb";
+import { mongoJson, mongoPreview, readMongoRecords } from "./mongo-transfer-formats";
 
 // Exports and imports run as background jobs that stream through temp files, so big tables never sit in memory.
 const dir = path.join(os.tmpdir(), "nosql-studio");
@@ -102,8 +104,39 @@ export function startExport(adapter: DatabaseAdapter, req: ExportRequest): JobSt
   const ext = req.format === "csv" ? "csv" : req.format === "json" ? "json" : req.format === "bson" ? "bson" : req.format === "sql" ? "sql" : "jsonl";
   if (req.format === "sql" && !exportTable(req.source)) throw new Error("SQL export needs a SELECT statement with a recognizable table name.");
   const job = newJob("export", `${safeName(req.name)}.${ext}`);
-  runExport(adapter, req, job).catch((e) => finish(job, e));
+  (req.source.kind === "mongo" ? runMongoExport(adapter, req, job) : runExport(adapter, req, job)).catch((e) => finish(job, e));
   return { ...job.status };
+}
+
+async function runMongoExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job) {
+  if (req.source.kind !== "mongo" || !adapter.mongoExportDocuments || !req.maxRows ||
+      !["json", "jsonl", "bson"].includes(req.format)) throw new Error("Invalid MongoDB export request.");
+  const out = path.join(dir, `${job.status.id}.out`);
+  const ws = openOut(out);
+  const { status, abort } = job;
+  try {
+    if (req.format === "json") await write(ws, "[\n");
+    for await (const doc of adapter.mongoExportDocuments(req.source, req.maxRows + 1, abort.signal)) {
+      if (abort.signal.aborted) throw new Error(CANCELLED);
+      if (status.rows >= req.maxRows) { status.note = "Result limit reached. More documents matched."; break; }
+      if (req.format === "bson") await writeBuffer(ws, Buffer.from(BSON.serialize(doc)));
+      else {
+        const line = mongoJson(doc);
+        await write(ws, req.format === "json" ? (status.rows ? ",\n" : "") + line : line + "\n");
+      }
+      status.rows++;
+    }
+    if (abort.signal.aborted) throw new Error(CANCELLED);
+    if (req.format === "json") await write(ws, "\n]\n");
+    await closeStream(ws);
+    status.bytes = (await fsp.stat(out)).size;
+    job.file = out;
+    finish(job);
+  } catch (e) {
+    ws.destroy();
+    await fsp.rm(out, { force: true }).catch(() => {});
+    finish(job, e);
+  }
 }
 
 async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job) {
@@ -125,11 +158,11 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
         const p = await adapter.queryItems({ ...req.source.request, limit: Math.min(1000, remaining), startKey });
         items = p.items; startKey = p.lastKey ?? undefined; more = !!p.lastKey; cu = p.consumedCapacity ?? 0;
         status.scanned = (status.scanned ?? 0) + p.scannedCount;
-      } else {
+      } else if (req.source.kind === "statement") {
         const remaining = max - status.rows;
         const r = await adapter.executeStatement({ statement: req.source.statement, parameters: req.source.parameters, limit: Math.min(1000, remaining), nextToken: token });
         items = r.items; token = r.nextToken ?? undefined; more = !!r.nextToken; cu = r.consumedCapacity ?? 0;
-      }
+      } else throw new Error("MongoDB export requires the MongoDB transfer workflow.");
       status.capacity = (status.capacity ?? 0) + cu;
       for (const item of items.slice(0, max - status.rows)) {
         const line = req.format === "sql" ? encodePartiqlInsert(table!, item) : JSON.stringify(item) + "\n";
@@ -155,6 +188,7 @@ async function runExport(adapter: DatabaseAdapter, req: ExportRequest, job: Job)
 
 function exportTable(source: ExportRequest["source"]): string | undefined {
   if (source.kind === "query") return source.request.table;
+  if (source.kind === "mongo") return source.collection;
   const sql = source.statement.replace(/'(?:''|[^'])*'/g, "''").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\r\n]*/g, " ");
   const match = /\bfrom\s+("[^"]+"|[A-Za-z_][\w.$-]*)/i.exec(sql);
   return match?.[1].replace(/^"|"$/g, "").replace(/""/g, '"');
@@ -305,8 +339,32 @@ function parseImportRecord(raw: unknown, format: ImportPreview["format"], keyNam
   return validateItem(item, keyNames);
 }
 
-export async function previewImport(uploadId: string, keyNames: string[], table?: string): Promise<ImportPreview> {
+function mongoFormat(up: Upload): "json" | "jsonl" | "bson" {
+  const ext = path.extname(up.name).toLowerCase();
+  if (ext === ".json") return "json";
+  if (ext === ".jsonl" || ext === ".ndjson") return "jsonl";
+  if (ext === ".bson") return "bson";
+  throw new Error("MongoDB imports accept JSON, JSONL, or BSON files.");
+}
+
+export async function previewImport(uploadId: string, keyNames: string[], table?: string, mongo = false): Promise<ImportPreview> {
   const up = getUpload(uploadId);
+  if (mongo) {
+    const format = mongoFormat(up);
+    const sample: Item[] = [], problems: string[] = [];
+    let checked = 0, invalid = 0, truncated = false;
+    try {
+      for await (const record of readMongoRecords(up.path, format)) {
+        if (checked >= 10_000) { truncated = true; break; }
+        checked++;
+        if ("error" in record) {
+          invalid++;
+          if (problems.length < 5) problems.push(`Document ${checked}: ${record.error}`);
+        } else if (sample.length < 5) sample.push(mongoPreview(record.item));
+      }
+    } catch (e) { invalid++; problems.push(e instanceof Error ? e.message : String(e)); }
+    return { format, sample, checked, invalid, problems, truncated };
+  }
   const format = await detectFormat(up);
   if (format === "sql" && !table) throw new Error("The target table is required to preview a PartiQL import.");
   const sample: Item[] = []; const problems: string[] = [];
@@ -327,8 +385,45 @@ export function startImport(adapter: DatabaseAdapter, table: string, keyNames: s
   const up = getUpload(uploadId);
   const job = newJob("import", up.name);
   job.onDone = onDone;
-  runImport(adapter, table, keyNames, up, uploadId, job).catch((e) => finish(job, e));
+  (adapter.engine === "mongodb" ? runMongoImport(adapter, table, up, uploadId, job) :
+    runImport(adapter, table, keyNames, up, uploadId, job)).catch((e) => finish(job, e));
   return { ...job.status };
+}
+
+async function runMongoImport(adapter: DatabaseAdapter, table: string, up: Upload, uploadId: string, job: Job) {
+  const { status, abort } = job;
+  status.skipped = 0;
+  let batch: Item[] = [], n = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    if (!adapter.mongoImportBatch) throw new Error("MongoDB import is unavailable.");
+    const pending = batch;
+    batch = [];
+    const result = await adapter.mongoImportBatch(table, pending);
+    status.rows += result.written;
+    status.skipped = (status.skipped ?? 0) + result.skipped;
+    status.failed += result.failed;
+    if (result.failed && result.firstError) status.note ??= result.firstError;
+  };
+  try {
+    for await (const record of readMongoRecords(up.path, mongoFormat(up))) {
+      if (abort.signal.aborted) throw new Error(CANCELLED);
+      n++;
+      if ("error" in record) {
+        status.failed++;
+        status.note ??= `Document ${n}: ${record.error}`;
+        continue;
+      }
+      batch.push(record.item);
+      if (batch.length === 100) await flush();
+    }
+    await flush();
+    finish(job);
+  } catch (e) { finish(job, e); }
+  finally {
+    if (up.temp) await fsp.rm(up.path, { force: true }).catch(() => undefined);
+    uploads.delete(uploadId);
+  }
 }
 
 async function runImport(adapter: DatabaseAdapter, table: string, keyNames: string[], up: Upload, uploadId: string, job: Job) {

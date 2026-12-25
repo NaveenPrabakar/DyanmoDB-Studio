@@ -114,6 +114,8 @@ const ExportSchema = z.object({
   format: z.enum(["json", "jsonl", "csv", "bson", "sql"]),
   maxRows: z.number().int().positive().optional(),
   source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("mongo"), collection: z.string().min(1).max(255), filter: z.string().max(16384).optional(),
+      sort: z.string().max(16384).optional(), projection: z.string().max(16384).optional() }),
     z.object({ kind: z.literal("query"), request: z.object({
       table: z.string().min(1), mode: z.enum(["scan", "query"]), indexName: opt, keyCondition: opt, filter: opt,
       names: z.record(z.string(), z.string()).optional(), values: z.record(z.string(), z.unknown()).optional(), forward: z.boolean().optional(),
@@ -550,22 +552,30 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   startExport: (raw) =>
     wrap(async () => {
       const req = ExportSchema.parse(raw) as ExportRequest;
+      const a = live();
+      if (a.engine === "mongodb") {
+        if (req.source.kind !== "mongo" || !["json", "jsonl", "bson"].includes(req.format))
+          throw new Error("MongoDB exports require a collection and JSON, JSONL, or BSON format.");
+        if (!req.maxRows || req.maxRows > 1_000_000) throw new Error("Set a maximum of 1,000,000 documents for MongoDB export.");
+      } else if (req.source.kind === "mongo") throw new Error("MongoDB export requires a MongoDB connection.");
       if (req.source.kind === "statement" && !/^\s*select\b/i.test(req.source.statement)) throw new Error("Only SELECT statements can be exported.");
       if (req.source.kind === "query" && req.source.request.mode === "query" && !req.source.request.keyCondition?.trim()) throw new Error("Query mode needs a key condition.");
-      return { jobId: transfer.startExport(live(), req).id };
+      return { jobId: transfer.startExport(a, req).id };
     }),
   jobStatus: (id) => wrap(async () => transfer.getJob(z.string().min(1).parse(id))),
   cancelJob: (id) => wrap(async () => { transfer.cancelJob(z.string().min(1).parse(id)); return null; }),
   previewImport: (uploadId, table) =>
     wrap(async () => {
       const t = z.string().min(1).parse(table);
-      return transfer.previewImport(z.string().min(1).parse(uploadId), (await live().describeTable(t)).keys.map((k) => k.name), t);
+      const a = live();
+      const keys = a.engine === "mongodb" ? [] : (await a.describeTable(t)).keys.map((k) => k.name);
+      return transfer.previewImport(z.string().min(1).parse(uploadId), keys, t, a.engine === "mongodb");
     }),
   startImport: (uploadId, table) =>
     wrap(async () => {
       const a = writable(); // imports write, so read-only connections are refused here too
       const t = z.string().min(1).parse(table);
-      const keys = (await a.describeTable(t)).keys.map((k) => k.name);
+      const keys = a.engine === "mongodb" ? [] : (await a.describeTable(t)).keys.map((k) => k.name);
       const conn = current;
       const done = (st: JobStatus) =>
         record({
