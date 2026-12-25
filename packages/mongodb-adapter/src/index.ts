@@ -1,4 +1,4 @@
-import { BSON, MongoClient, type Collection, type Db, type Document } from "mongodb";
+import { BSON, MongoClient, MongoBulkWriteError, type Collection, type Db, type Document } from "mongodb";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { MongoFindRequest, MongoFindPage } from "@nosql-studio/shared-types";
 import { MongoFindPages, parseFindDocument, parseFindSort } from "./find";
@@ -6,7 +6,7 @@ import { documentText, originalFilter, parseDocument, parseIdentifier, sameIdent
 import type { MongoDocumentChange } from "@nosql-studio/shared-types";
 import type { MongoAggregateRequest, MongoAggregateResult } from "@nosql-studio/shared-types";
 import { parsePipeline } from "./aggregation";
-import type { MongoIndex, MongoIndexSpec } from "@nosql-studio/shared-types";
+import type { MongoIndex, MongoIndexSpec, ExportSource } from "@nosql-studio/shared-types";
 import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
@@ -24,6 +24,29 @@ export class MongoDbAdapter implements DatabaseAdapter {
   private database: Db | null = null;
   private pages = new MongoFindPages();
   private aggregations = new Map<string, AbortController>();
+
+  async *mongoExportDocuments(source: Extract<ExportSource, { kind: "mongo" }>, limit: number, signal: AbortSignal): AsyncGenerator<Item> {
+    const cursor = this.collection(source.collection).find(parseFindDocument(source.filter, "Filter"), {
+      projection: parseFindDocument(source.projection, "Projection"), promoteValues: false, signal,
+    }).sort(parseFindSort(source.sort)).limit(limit);
+    try { for await (const doc of cursor) yield doc as Item; }
+    finally { await cursor.close().catch(() => undefined); }
+  }
+
+  async mongoImportBatch(collection: string, items: Item[]): Promise<{ written: number; skipped: number; failed: number; firstError?: string }> {
+    if (!items.length) return { written: 0, skipped: 0, failed: 0 };
+    try {
+      const result = await this.collection(collection).insertMany(items as never[], { ordered: false });
+      return { written: result.insertedCount, skipped: 0, failed: 0 };
+    } catch (error) {
+      if (!(error instanceof MongoBulkWriteError)) throw error;
+      const errors = Array.isArray(error.writeErrors) ? error.writeErrors : [error.writeErrors];
+      const skipped = errors.filter((e) => e.code === 11000).length;
+      const written = error.result.insertedCount;
+      return { written, skipped, failed: Math.max(0, items.length - written - skipped),
+        firstError: errors.find((e) => e.code !== 11000)?.errmsg ?? error.message };
+    }
+  }
 
   async mongoIndexes(collection: string): Promise<MongoIndex[]> {
     return (await this.collection(collection).listIndexes().toArray()).map(({ name, key, ...options }) => {
