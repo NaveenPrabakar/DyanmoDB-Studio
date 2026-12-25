@@ -1,61 +1,47 @@
-# NoSQL Studio Architecture
+# NoSQL Studio architecture
 
-This folder contains the architecture documentation and diagrams for NoSQL Studio.
+[NoSQL Studio home](../README.md)
 
-## Diagrams
+## Database guides
 
-- [System Architecture](./system-architecture.svg)
-- [Web Authentication Flow](./web-auth-flow.svg)
-- [Docker Deployment](./docker-deployment.svg)
+- [DynamoDB architecture and guide](./DynamoDB/README.md)
+- [MongoDB architecture and guide](./MongoDB/README.md)
 
-## Mermaid Sources
-
-The SVG files are supported by the Mermaid sources below:
+## Shared runtime
 
 ```mermaid
 flowchart LR
-    Browser[Browser UI] -->|Authenticated API| Server[Express Server]
-    Electron[Electron Renderer] -->|Context-isolated IPC| Main[Electron Main]
-    Server --> Adapter[DynamoDB Adapter]
-    Main --> Adapter
-    Adapter --> DynamoDB[(DynamoDB)]
-    Server --> Storage[(DATA_DIR<br/>JSON and operation logs)]
-    Main --> Keychain[(OS Keychain)]
+    UI[React workbench] --> IPC[Electron preload and main]
+    UI --> HTTP[Express web API]
+    IPC --> Service[Studio service]
+    HTTP --> Service
+    Service --> Core[DatabaseAdapter registry]
+    Core --> Dynamo[DynamoDB adapter]
+    Core --> Mongo[MongoDB adapter]
+    Dynamo --> D[(DynamoDB)]
+    Mongo --> M[(MongoDB)]
+    Service --> Store[(Application data)]
 ```
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant UI
-    participant Server
+The desktop and web runtimes share the service and database adapters. The service selects the registered adapter for the active connection. Engine-specific operations are exposed through the shared interface where needed.
 
-    User->>UI: Enter STUDIO_AUTH_TOKEN
-    UI->>Server: GET /api/auth/check with X-Studio-Auth
-    Server->>Server: Timing-safe token comparison
-    alt Valid
-        Server-->>UI: 200 OK
-        UI->>UI: Store token for browser session
-        UI->>Server: Authenticated API requests
-    else Invalid
-        Server-->>UI: 401 Authentication required
-    end
-```
+## Repository map
 
-```mermaid
-flowchart TB
-    User[Local or authorized browser] -->|localhost or reverse proxy| Compose[Docker Compose]
-    Compose --> Container[NoSQL Studio container]
-    Container --> AWS[AWS DynamoDB]
-    Container --> Volume[(studio-data volume)]
-    Host[Host ~/.aws] -.read-only profile mount.-> Container
-```
+| Location | Responsibility |
+|---|---|
+| `apps/desktop/src` | React workbench |
+| `apps/desktop/electron` | Electron main process and preload |
+| `apps/desktop/server` | Web server and API |
+| `apps/desktop/core` | Shared application services and transfers |
+| `packages/database-core` | Adapter interface and registry |
+| `packages/shared-types` | Shared data contracts |
+| `packages/dynamodb-adapter` | DynamoDB implementation |
+| `packages/mongodb-adapter` | MongoDB implementation |
 
-## Design Summary
+## Deployment diagrams
 
-- The React UI communicates with a privileged backend through Electron preload IPC or HTTP API routes.
-- AWS SDK operations are performed only by the Electron main process or Docker server.
-- Access keys are not sent back to the UI after saved connections are loaded.
-- Desktop secrets use OS keychain-backed encrypted storage.
-- Docker secrets use `STUDIO_SECRET` and AES-256-GCM.
-- Web deployments can require `STUDIO_AUTH_TOKEN` for API and UI access.
-- Read-only and schema-change permissions are enforced by the application before destructive operations.
+- [System diagram](./system-architecture.svg) · DynamoDB-focused illustration
+- [Docker deployment](./docker-deployment.svg)
+- [Web authentication flow](./web-auth-flow.svg)
+
+The database guides contain Mermaid diagrams for each engine’s workflows.
