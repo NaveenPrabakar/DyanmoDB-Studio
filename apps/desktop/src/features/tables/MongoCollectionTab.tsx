@@ -6,17 +6,18 @@ import { useApp } from "../../stores/app";
 import { ResultViewer, type ResultView } from "../items/ResultViewer";
 import { MongoDocumentEditor } from "../items/MongoDocumentEditor";
 import { MongoAggregation } from "./MongoAggregation";
+import { MongoIndexes } from "./MongoIndexes";
 
 export function MongoCollectionTab({ collection }: { collection: string }) {
-  const [mode, setMode] = useState<"documents" | "aggregation">("documents");
+  const [mode, setMode] = useState<"documents" | "aggregation" | "indexes">("documents");
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex gap-3 border-b border-border px-3">
-      {(["documents", "aggregation"] as const).map((m) => <button key={m} onClick={() => setMode(m)}
+      {(["documents", "aggregation", "indexes"] as const).map((m) => <button key={m} onClick={() => setMode(m)}
         className={`border-b-2 py-2 ${mode === m ? "border-accent text-accent" : "border-transparent text-muted"}`}>
-        {m === "documents" ? "Documents" : "Aggregation"}
+        {m === "documents" ? "Documents" : m === "aggregation" ? "Aggregation" : "Indexes"}
       </button>)}
     </div>
-    {mode === "documents" ? <MongoDocuments collection={collection} /> : <MongoAggregation collection={collection} />}
+    {mode === "documents" ? <MongoDocuments collection={collection} /> : mode === "aggregation" ? <MongoAggregation collection={collection} /> : <MongoIndexes collection={collection} />}
   </div>;
 }
 

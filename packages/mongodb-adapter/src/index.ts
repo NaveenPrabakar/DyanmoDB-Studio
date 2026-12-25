@@ -6,6 +6,7 @@ import { documentText, originalFilter, parseDocument, parseIdentifier, sameIdent
 import type { MongoDocumentChange } from "@nosql-studio/shared-types";
 import type { MongoAggregateRequest, MongoAggregateResult } from "@nosql-studio/shared-types";
 import { parsePipeline } from "./aggregation";
+import type { MongoIndex, MongoIndexSpec } from "@nosql-studio/shared-types";
 import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
@@ -23,6 +24,39 @@ export class MongoDbAdapter implements DatabaseAdapter {
   private database: Db | null = null;
   private pages = new MongoFindPages();
   private aggregations = new Map<string, AbortController>();
+
+  async mongoIndexes(collection: string): Promise<MongoIndex[]> {
+    return (await this.collection(collection).listIndexes().toArray()).map(({ name, key, ...options }) => {
+      const keys = Object.entries(key).flatMap(([field, direction]) => {
+        if (field === "_ftsx" && key._fts === "text") return [];
+        if (field === "_fts" && direction === "text" && options.weights) {
+          return Object.keys(options.weights).map((textField) => ({ field: textField, direction: "text" }));
+        }
+        return [{ field, direction: direction as number | string }];
+      });
+      return {
+        name: name ?? "unnamed", keys,
+        options: BSON.EJSON.serialize(options, { relaxed: true }) as Record<string, unknown>,
+      };
+    });
+  }
+
+  async mongoCreateIndex(collection: string, spec: MongoIndexSpec): Promise<void> {
+    const keys = new Map<string, 1 | -1 | "text" | "hashed">(spec.keys.map((k) => [k.field, k.direction]));
+    if (keys.size !== spec.keys.length || !keys.size) throw new Error("Index fields must be unique and nonempty.");
+    await this.collection(collection).createIndex(keys, {
+      name: spec.name,
+      ...(spec.unique !== undefined ? { unique: spec.unique } : {}),
+      ...(spec.sparse !== undefined ? { sparse: spec.sparse } : {}),
+      ...(spec.expireAfterSeconds !== undefined ? { expireAfterSeconds: spec.expireAfterSeconds } : {}),
+      ...(spec.partialFilter?.trim() ? { partialFilterExpression: parseFindDocument(spec.partialFilter, "Partial filter") } : {}),
+    });
+  }
+
+  async mongoDropIndex(collection: string, name: string): Promise<void> {
+    if (name === "_id_" || name === "*") throw new Error("The _id index and wildcard deletion are unavailable.");
+    await this.collection(collection).dropIndex(name);
+  }
 
   async mongoAggregate(request: MongoAggregateRequest): Promise<MongoAggregateResult> {
     if (this.aggregations.has(request.requestId)) throw new Error("This aggregation is already running.");

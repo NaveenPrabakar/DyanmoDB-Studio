@@ -178,6 +178,19 @@ export interface MongoAggregateResult {
   truncated: boolean;
   ms: number;
 }
+export interface MongoIndex {
+  name: string;
+  keys: { field: string; direction: number | string }[];
+  options: Record<string, unknown>;
+}
+export interface MongoIndexSpec {
+  name: string;
+  keys: { field: string; direction: 1 | -1 | "text" | "hashed" }[];
+  unique?: boolean;
+  sparse?: boolean;
+  expireAfterSeconds?: number;
+  partialFilter?: string;
+}
 
 export interface VectorSearchRequest { table: string; indexName: string; vector: number[]; topK: number }
 export interface VectorSearchResult { item: Item; score: number }
@@ -235,6 +248,9 @@ export const IPC = {
   mongoCatalog: "mongo:catalog",
   mongoFind: "mongo:find",
   mongoAggregate: "mongo:aggregate",
+  mongoIndexes: "mongo:indexes",
+  mongoCreateIndex: "mongo:create-index",
+  mongoDropIndex: "mongo:drop-index",
   mongoCancelAggregate: "mongo:cancel-aggregate",
   mongoGetDocument: "mongo:get-document",
   mongoChangeDocument: "mongo:change-document",
@@ -283,6 +299,9 @@ export interface StudioApi {
   mongoCatalog(database?: string): Promise<Result<MongoCatalog>>;
   mongoFind(request: MongoFindRequest): Promise<Result<MongoFindPage>>;
   mongoAggregate(request: MongoAggregateRequest): Promise<Result<MongoAggregateResult>>;
+  mongoIndexes(collection: string): Promise<Result<MongoIndex[]>>;
+  mongoCreateIndex(collection: string, spec: MongoIndexSpec): Promise<Result<null>>;
+  mongoDropIndex(collection: string, name: string, confirmName: string): Promise<Result<null>>;
   mongoCancelAggregate(requestId: string): Promise<Result<null>>;
   mongoGetDocument(collection: string, id: string): Promise<Result<string>>;
   mongoChangeDocument(change: MongoDocumentChange): Promise<Result<null>>;
