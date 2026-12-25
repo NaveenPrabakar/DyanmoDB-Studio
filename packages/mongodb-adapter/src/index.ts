@@ -1,5 +1,7 @@
 import { MongoClient, type Collection, type Db, type Document } from "mongodb";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
+import type { MongoFindRequest, MongoFindPage } from "@nosql-studio/shared-types";
+import { MongoFindPages, parseFindDocument, parseFindSort } from "./find";
 import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
@@ -15,6 +17,19 @@ export class MongoDbAdapter implements DatabaseAdapter {
   readonly engine = "mongodb" as const;
   private client: MongoClient | null = null;
   private database: Db | null = null;
+  private pages = new MongoFindPages();
+
+  async mongoFind(request: MongoFindRequest): Promise<MongoFindPage> {
+    if ("token" in request) return this.pages.next(request.token);
+    const filter = parseFindDocument(request.filter, "Filter");
+    const projection = parseFindDocument(request.projection, "Projection");
+    const sort = parseFindSort(request.sort);
+    const cursor = this.collection(request.collection).find(filter, { projection })
+      .sort(sort).limit(request.limit + 1);
+    return this.pages.start(cursor, request.limit, request.pageSize);
+  }
+
+  async mongoCloseCursor(token: string): Promise<void> { await this.pages.close(token); }
 
   async connect(config: ConnectionConfig): Promise<void> {
     if (this.client) await this.disconnect();
@@ -77,6 +92,7 @@ export class MongoDbAdapter implements DatabaseAdapter {
         } catch { /* Collection metadata remains available without a count. */ }
       }));
     }
+    if (db !== current) await this.pages.closeAll();
     this.database = db;
     return { database: db.databaseName, databases, collections, databaseListWarning };
   }
@@ -172,6 +188,7 @@ export class MongoDbAdapter implements DatabaseAdapter {
   async restoreBackup(_backupArn: string, _targetTable: string): Promise<void> { return unsupported("managed backup restore"); }
   async restorePointInTime(_table: string, _targetTable: string, _restoreDateTime: Date): Promise<void> { return unsupported("point-in-time restore"); }
   async disconnect(): Promise<void> {
+    await this.pages.closeAll();
     const client = this.client;
     this.client = null;
     this.database = null;

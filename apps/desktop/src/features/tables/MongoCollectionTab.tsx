@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Item } from "@nosql-studio/shared-types";
-import { RefreshCw } from "lucide-react";
+import { Play, RefreshCw } from "lucide-react";
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { ResultViewer, type ResultView } from "../items/ResultViewer";
@@ -10,32 +10,91 @@ export function MongoCollectionTab({ collection }: { collection: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [view, setView] = useState<ResultView>("documents");
   const [selected, setSelected] = useState<number | null>(null);
+  const [filter, setFilter] = useState("{}");
+  const [sort, setSort] = useState('{"_id": 1}');
+  const [projection, setProjection] = useState("{}");
+  const [limit, setLimit] = useState(500);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  async function refresh() {
+  const [token, setToken] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [ms, setMs] = useState(0);
+  const cursor = useRef<string | null>(null);
+  const generation = useRef(0);
+
+  function release() {
+    if (cursor.current) void studio.mongoCloseCursor(cursor.current);
+    cursor.current = null;
+  }
+
+  async function run(more = false) {
+    const current = ++generation.current;
+    const next = cursor.current;
+    if (more && !next) return;
+    if (!more) {
+      release();
+      setToken(null);
+      setItems([]);
+      setSelected(null);
+      setTruncated(false);
+    }
+    cursor.current = null;
     setBusy(true);
     setError(null);
     try {
-      const res = await studio.queryItems({ table: collection, mode: "scan", limit: 50 });
+      const res = await studio.mongoFind(more ? { token: next! } : {
+        collection, filter, sort, projection, limit, pageSize: 50,
+      });
       if (!res.ok) throw new Error(res.error);
-      setItems(res.data.items);
-      setSelected(null);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+      if (current !== generation.current) {
+        if (res.data.nextToken) void studio.mongoCloseCursor(res.data.nextToken);
+        return;
+      }
+      cursor.current = res.data.nextToken;
+      setToken(res.data.nextToken);
+      setItems((previous) => more ? [...previous, ...res.data.items] : res.data.items);
+      setTruncated(res.data.truncated);
+      setMs(res.data.ms);
+    } catch (e) {
+      if (current === generation.current) {
+        setError(e instanceof Error ? e.message : String(e));
+        setToken(null);
+      }
+    } finally {
+      if (current === generation.current) setBusy(false);
+    }
   }
-  useEffect(() => { void refresh(); }, [collection]);
+
+  useEffect(() => {
+    void run();
+    return () => { generation.current++; release(); };
+  }, [collection]);
+
   return <div className="flex min-h-0 flex-1 flex-col bg-panel">
-    <div className="flex items-center gap-3 border-b border-border px-3 py-2">
-      <span className="font-medium">Documents</span>
+    <form onSubmit={(e) => { e.preventDefault(); void run(); }} className="space-y-2 border-b border-border p-3">
+      <div className="grid grid-cols-3 gap-2">
+        {([["Filter", filter, setFilter], ["Sort", sort, setSort], ["Projection", projection, setProjection]] as const).map(([label, value, change]) =>
+          <label key={label} className="flex min-w-0 flex-col gap-1 text-[12px] text-muted">
+            {label} · JSON
+            <textarea value={value} onChange={(e) => change(e.target.value)} rows={3}
+              spellCheck={false} className="resize-y rounded border border-border bg-bg p-2 font-mono text-fg" />
+          </label>)}
+      </div>
+      <div className="flex items-center gap-3">
+        <label className="flex items-center gap-2 text-[12px] text-muted">Result limit
+          <input type="number" min={1} max={10000} required value={limit} onChange={(e) => setLimit(Number(e.target.value))}
+            className="w-24 rounded border border-border bg-bg px-2 py-1 text-fg" />
+        </label>
+        <button disabled={busy} className="flex items-center gap-1 rounded bg-accent px-3 py-1 text-white"><Play size={13} /> Run</button>
+        <button type="button" disabled={busy} onClick={() => void run()} title="Refresh results" className="p-1"><RefreshCw size={14} /></button>
+      </div>
+      <p className="text-[11px] text-muted">Use JSON documents such as {"{\"status\": \"active\"}"}. Sort directions are 1 or -1. Results use a live cursor, so concurrent changes may affect pages.</p>
+    </form>
+    <div className="flex flex-wrap items-center gap-3 border-b border-border px-3 py-2">
       {(["documents", "table", "json", "tree"] as const).map((v) => <button key={v} onClick={() => setView(v)}
         className={view === v ? "text-accent" : "text-muted hover:text-fg"}>{v}</button>)}
-      <button disabled={busy} onClick={() => void refresh()} title="Refresh documents" className="ml-auto p-1">
-        <RefreshCw size={14} className={busy ? "animate-spin" : ""} />
-      </button>
-    </div>
-    <div className="border-b border-border px-3 py-1 text-[12px] text-muted">
-      {info?.type ?? "Collection"} · {items.length} documents shown (first 50)
-      {info?.estimatedCount !== undefined && ` · approximately ${info.estimatedCount.toLocaleString()} total`}
+      <span className="ml-auto text-[12px] text-muted">{info?.type ?? "Collection"} · {items.length} shown · {ms} ms{truncated ? " · Result limit reached" : ""}</span>
+      {token && <button disabled={busy} onClick={() => void run(true)} className="rounded border border-border px-2 py-1">Load more</button>}
     </div>
     {error && <div role="alert" className="p-3 text-danger">{error}</div>}
     <div className="min-h-0 flex-1 overflow-auto">

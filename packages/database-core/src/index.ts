@@ -2,6 +2,8 @@ import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableB
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
+  mongoFind?(request: import("@nosql-studio/shared-types").MongoFindRequest): Promise<import("@nosql-studio/shared-types").MongoFindPage>;
+  mongoCloseCursor?(token: string): Promise<void>;
   readonly engine: Engine;
   connect(config: ConnectionConfig): Promise<void>;
   mongoCatalog?(database?: string): Promise<MongoCatalog>;
