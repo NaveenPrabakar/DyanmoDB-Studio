@@ -49,6 +49,7 @@ export function registerIpc() {
   ipcMain.handle(IPC.listQueries, () => studioService.listQueries());
   ipcMain.handle(IPC.saveQuery, (_e, input: SaveQueryInput) => studioService.saveQuery(input));
   ipcMain.handle(IPC.deleteQuery, (_e, id: string) => studioService.deleteQuery(id));
+  ipcMain.handle(IPC.mongoCatalog, (_e, database?: string) => studioService.mongoCatalog(database));
   ipcMain.handle(IPC.listTables, () => studioService.listTables());
   ipcMain.handle(IPC.queryItems, (_e, req: ItemsRequest) => studioService.queryItems(req));
   ipcMain.handle(IPC.searchVectors, (_e, req: VectorSearchRequest) => studioService.searchVectors(req));

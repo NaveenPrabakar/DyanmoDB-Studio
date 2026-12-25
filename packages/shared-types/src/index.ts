@@ -59,6 +59,19 @@ export type TableChange =
 export interface KeySchemaEntry { name: string; type: "HASH" | "RANGE"; attrType?: string }
 export interface IndexInfo { name: string; kind: "GSI" | "LSI"; keys: KeySchemaEntry[]; projection?: string; status?: string; backfilling?: boolean }
 export interface VectorIndexInfo { name: string; dimensions: number; distanceFunction: string; status?: string; backfilling?: boolean; vectorAttribute?: string }
+export interface MongoCollectionInfo {
+  name: string;
+  type: string;
+  estimatedCount?: number;
+  options?: Record<string, unknown>;
+}
+export interface MongoCatalog {
+  database: string;
+  databases: string[];
+  collections: MongoCollectionInfo[];
+  databaseListWarning?: string;
+}
+
 export interface TableDetails {
   name: string;
   status?: string;
@@ -173,7 +186,7 @@ export type OpKind =
 /** One line of the operation log: a record of something that changed data or schema. */
 export interface OpEntry {
   id: string; at: number;
-  connection: { id: string; name: string; region: string };
+  connection: { id: string; name: string; region: string; database?: string };
   kind: OpKind; table?: string; summary: string; ok: boolean; error?: string; ms?: number;
   details?: Record<string, unknown>;
   restorable?: "put" | "delete"; // "put": write details.before back. "delete": remove details.key (the item was new).
@@ -193,6 +206,7 @@ export const IPC = {
   deleteBackup: "table:backup-delete",
   restoreBackup: "table:backup-restore",
   restorePointInTime: "table:pitr-restore",
+  mongoCatalog: "mongo:catalog",
   listTables: "table:list",
   queryItems: "items:query",
   searchVectors: "items:search-vectors",
@@ -234,6 +248,7 @@ export interface StudioApi {
   deleteBackup(table: string, backupArn: string): Promise<Result<null>>;
   restoreBackup(table: string, backupArn: string, targetTable: string): Promise<Result<null>>;
   restorePointInTime(table: string, targetTable: string, restoreDateTime: string): Promise<Result<null>>;
+  mongoCatalog(database?: string): Promise<Result<MongoCatalog>>;
   listTables(): Promise<Result<string[]>>;
   queryItems(req: ItemsRequest): Promise<Result<ItemsPage>>;
   searchVectors(req: VectorSearchRequest): Promise<Result<VectorSearchResponse>>;

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { ChevronRight, ChevronDown, Server, Folder, Table2, KeyRound, ListTree, Plus, Trash2, Bookmark, Star, SquareTerminal } from "lucide-react";
 import { useApp } from "../../stores/app";
+import { MongoBrowser } from "./MongoBrowser";
 import { useTableDetails } from "../../hooks/useTableDetails";
 
 const CreateTableDialog = lazy(() => import("../schema/CreateTableDialog").then(({ CreateTableDialog }) => ({ default: CreateTableDialog })));
@@ -62,9 +63,10 @@ export function ServerBrowser() {
         {connection && (
           <>
             <div onClick={() => setOpen({ ...open, conn: !open.conn })}>
-              <Row depth={0} caret={open.conn} icon={<Server size={14} className="text-ok" />} label={connection.name} hint={connection.region} />
+              <Row depth={0} caret={open.conn} icon={<Server size={14} className="text-ok" />} label={connection.name} hint={connection.engine === "mongodb" ? "MongoDB" : connection.region} />
             </div>
-            {open.conn && (
+            {open.conn && connection.engine === "mongodb" && <MongoBrowser />}
+            {open.conn && connection.engine === "dynamodb" && (
               <>
                 <div onClick={() => setOpen({ ...open, tables: !open.tables })}>
                   <Row depth={1} caret={open.tables} icon={<Folder size={14} className="text-amber-500" />} label="Tables" hint={`(${tables.length})`}
@@ -101,7 +103,7 @@ export function ServerBrowser() {
           </>
         )}
       </div>
-      <div className="border-t border-border px-2 py-1 text-[11px] text-muted">Double-click a table to open it</div>
+      <div className="border-t border-border px-2 py-1 text-[11px] text-muted">Double-click a {connection?.engine === "mongodb" ? "collection" : "table"} to open it</div>
       <Suspense fallback={null}>
         {creating && <CreateTableDialog onClose={() => setCreating(false)} />}
         {deleting && <DeleteTableDialog table={deleting} onClose={() => setDeleting(null)} />}

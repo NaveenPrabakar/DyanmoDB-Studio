@@ -34,6 +34,7 @@ const api: StudioApi = {
   listQueries: () => ipcRenderer.invoke(IPC.listQueries),
   saveQuery: (input) => ipcRenderer.invoke(IPC.saveQuery, input),
   deleteQuery: (id) => ipcRenderer.invoke(IPC.deleteQuery, id),
+  mongoCatalog: (database) => ipcRenderer.invoke(IPC.mongoCatalog, database),
   listTables: () => ipcRenderer.invoke(IPC.listTables),
   queryItems: (req) => ipcRenderer.invoke(IPC.queryItems, req),
   searchVectors: (req) => ipcRenderer.invoke(IPC.searchVectors, req),

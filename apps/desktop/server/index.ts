@@ -224,6 +224,7 @@ app.post("/api/table/backup-create", route(async (req, res) => res.json(await st
 app.post("/api/table/backup-delete", route(async (req, res) => res.json(await studioService.deleteBackup(req.body?.table, req.body?.backupArn))));
 app.post("/api/table/backup-restore", route(async (req, res) => res.json(await studioService.restoreBackup(req.body?.table, req.body?.backupArn, req.body?.targetTable))));
 app.post("/api/table/pitr-restore", route(async (req, res) => res.json(await studioService.restorePointInTime(req.body?.table, req.body?.targetTable, req.body?.restoreDateTime))));
+app.post("/api/mongo/catalog", route(async (req, res) => res.json(await studioService.mongoCatalog(req.body?.database))));
 app.post("/api/table/list", route(async (_req, res) => res.json(await studioService.listTables())));
 app.post("/api/items/query", route(async (req, res) => res.json(await studioService.queryItems(req.body))));
 app.post("/api/items/search-vectors", route(async (req, res) => res.json(await studioService.searchVectors(req.body))));

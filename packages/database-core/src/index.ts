@@ -1,9 +1,10 @@
-import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, Engine, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, Engine, MongoCatalog, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
   readonly engine: Engine;
   connect(config: ConnectionConfig): Promise<void>;
+  mongoCatalog?(database?: string): Promise<MongoCatalog>;
   listTables(): Promise<string[]>;
   describeTable(name: string): Promise<TableDetails>;
   getRecoveryStatus(table: string): Promise<PointInTimeRecoveryInfo>;

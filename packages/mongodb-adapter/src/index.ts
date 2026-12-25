@@ -1,6 +1,6 @@
 import { MongoClient, type Collection, type Db, type Document } from "mongodb";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
-import type { ConnectionConfig, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
 const asDocument = (value: Item): Document => value as Document;
@@ -46,6 +46,39 @@ export class MongoDbAdapter implements DatabaseAdapter {
   private collection(name: string): Collection<Document> {
     if (!name?.trim()) throw new Error("A collection name is required.");
     return this.db.collection(name);
+  }
+
+  async mongoCatalog(database?: string): Promise<MongoCatalog> {
+    const current = this.db;
+    if (database !== undefined && (!database.trim() || /[./\\\s"$*<>:|?\x00]/.test(database))) {
+      throw new Error("Enter a valid MongoDB database name.");
+    }
+    const db = database ? this.client!.db(database) : current;
+    let databases: string[] = [];
+    let databaseListWarning: string | undefined;
+    try {
+      const result = await db.admin().listDatabases({ nameOnly: true });
+      databases = result.databases.map((entry) => entry.name).sort();
+    } catch {
+      databaseListWarning = "Database listing is unavailable for this connection. The selected database can still be browsed.";
+    }
+    const collections = (await db.listCollections().toArray()).map((entry) => ({
+      name: entry.name,
+      type: entry.type ?? "collection",
+      options: "options" in entry ? entry.options as Record<string, unknown> : undefined,
+    })).sort((a, b) => a.name.localeCompare(b.name));
+    if (!databases.includes(db.databaseName)) databases.push(db.databaseName);
+    // Counts are optional and may be unavailable for views or restricted accounts.
+    for (let offset = 0; offset < collections.length; offset += 8) {
+      await Promise.all(collections.slice(offset, offset + 8).map(async (entry) => {
+        try {
+          const count = await db.collection(entry.name).estimatedDocumentCount({ maxTimeMS: 2000 });
+          Object.assign(entry, { estimatedCount: count });
+        } catch { /* Collection metadata remains available without a count. */ }
+      }));
+    }
+    this.database = db;
+    return { database: db.databaseName, databases, collections, databaseListWarning };
   }
 
   async listTables(): Promise<string[]> {
