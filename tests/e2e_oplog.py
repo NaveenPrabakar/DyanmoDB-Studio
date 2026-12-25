@@ -47,9 +47,10 @@ with sync_playwright() as p:
     say(f"revert edit of u2 -> mock: {mock()}")
 
     # --- filters/search
-    pg.get_by_label("Filter").select_option("failed"); pg.wait_for_selector("text=Nothing matches that filter."); say("Failures filter: nothing failed")
-    pg.get_by_label("Filter").select_option("data"); pg.wait_for_timeout(300); say(f"Data changes filter: {len(rows())} rows, none are connections: {not any('Connect' in r for r in rows())}")
-    pg.get_by_label("Filter").select_option("all"); pg.get_by_label("Search the log").fill("u3"); pg.wait_for_timeout(300); say(f"search 'u3': {len(rows())} rows")
+    log_filter = pg.get_by_label("Filter", exact=True)
+    log_filter.select_option("failed"); pg.wait_for_selector("text=Nothing matches that filter."); say("Failures filter: nothing failed")
+    log_filter.select_option("data"); pg.wait_for_timeout(300); say(f"Data changes filter: {len(rows())} rows, none are connections: {not any('Connect' in r for r in rows())}")
+    log_filter.select_option("all"); pg.get_by_label("Search the log").fill("u3"); pg.wait_for_timeout(300); say(f"search 'u3': {len(rows())} rows")
     pg.get_by_label("Search the log").fill("")
 
     # --- read-only: restore is disabled with a reason
