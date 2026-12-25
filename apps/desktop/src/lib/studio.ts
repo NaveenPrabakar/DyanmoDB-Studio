@@ -85,6 +85,7 @@ const httpStudio: StudioApi = {
   listQueries: () => post("/api/queries/list"),
   saveQuery: (input) => post("/api/queries/save", input),
   deleteQuery: (id) => post("/api/queries/delete", { id }),
+  mongoCatalog: (database) => post("/api/mongo/catalog", { database }),
   listTables: () => post("/api/table/list"),
   queryItems: (req) => post("/api/items/query", req),
   searchVectors: (req) => post("/api/items/search-vectors", req),

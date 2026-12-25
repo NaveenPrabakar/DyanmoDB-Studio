@@ -182,7 +182,7 @@ const schemaWritable = () => {
 };
 
 // ---------------- operation log ----------------
-type Conn = { id: string; name: string; region: string };
+type Conn = { id: string; name: string; region: string; database?: string };
 let current: Conn | null = null;
 const keyCache = new Map<string, string[]>(); // key attribute names per table, cleared on connect and schema changes
 
@@ -380,6 +380,15 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       return null;
     }),
 
+  mongoCatalog: (database) => wrap(async () => {
+    const a = live();
+    if (!a.mongoCatalog) throw new Error("Database browsing is available for MongoDB connections.");
+    const name = database === undefined ? undefined : z.string().min(1).max(63).parse(database);
+    const catalog = await a.mongoCatalog(name);
+    if (current) current = { ...current, database: catalog.database };
+    if (name !== undefined) keyCache.clear();
+    return catalog;
+  }),
   listTables: () => wrap(async () => live().listTables()),
 
   createTable: (raw) =>
@@ -584,6 +593,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       if (!e || !e.ok || !e.restorable || !e.table) throw new Error("This operation can't be restored.");
       if (!current || (e.connection.id !== current.id && !(e.connection.name === current.name && e.connection.region === current.region))) throw new Error(`Connect to "${e.connection.name}" (${e.connection.region}) first. This change was made there.`);
       const a = writable();
+      if (current.database !== e.connection.database) throw new Error("Select the database where this change was made before restoring it.");
       const table = e.table;
       const key = ItemSchema.parse(e.details?.key) as Item;
       if (e.restorable === "put") {

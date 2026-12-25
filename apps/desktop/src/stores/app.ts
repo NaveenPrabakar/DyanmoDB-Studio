@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ConnectionConfig, ConnectionSummary, SavedConnection, SavedQuery, SaveQueryInput } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, ConnectionSummary, MongoCatalog, SavedConnection, SavedQuery, SaveQueryInput } from "@nosql-studio/shared-types";
 import { studio } from "../lib/studio";
 
 type Theme = "dark" | "light";
@@ -13,6 +13,8 @@ interface AppState {
   saved: SavedConnection[];
   canStoreSecrets: boolean;
   tables: string[];
+  mongoCatalog: MongoCatalog | null;
+  loadMongoCatalog: (database?: string) => Promise<string | null>;
   openTabs: string[];
   activeTab: string | null;
   stats: Record<string, RunStats>;
@@ -52,6 +54,18 @@ export const useApp = create<AppState>((set, get) => ({
   saved: [],
   canStoreSecrets: false,
   tables: [],
+  mongoCatalog: null,
+  loadMongoCatalog: async (database) => {
+    const res = await studio.mongoCatalog(database);
+    if (!res.ok) return res.error;
+    const catalog = res.data;
+    set((s) => ({
+      mongoCatalog: catalog, tables: catalog.collections.map((c) => c.name),
+      connection: s.connection ? { ...s.connection, database: catalog.database } : null,
+      ...(database !== undefined ? { openTabs: [], activeTab: null, stats: {} } : {}),
+    }));
+    return null;
+  },
   openTabs: [],
   activeTab: null,
   stats: {},
@@ -145,11 +159,11 @@ export const useApp = create<AppState>((set, get) => ({
     const res = await studio.openConnection(config);
     if (!res.ok) return res.error;
     if (remember) await get().saveConn(config); // only remember connections that actually work
-    set({ connection: res.data.summary, tables: res.data.tables, openTabs: [], activeTab: null, stats: {}, drafts: {}, queryParams: {}, queryCount: 0, showConnect: false });
+    set({ mongoCatalog: null, connection: res.data.summary, tables: res.data.tables, openTabs: [], activeTab: null, stats: {}, drafts: {}, queryParams: {}, queryCount: 0, showConnect: false });
     return null;
   },
   disconnect: async () => {
     await studio.closeConnection();
-    set({ connection: null, tables: [], openTabs: [], activeTab: null, stats: {}, drafts: {}, queryParams: {}, queryCount: 0, showConnect: true });
+    set({ mongoCatalog: null, connection: null, tables: [], openTabs: [], activeTab: null, stats: {}, drafts: {}, queryParams: {}, queryCount: 0, showConnect: true });
   },
 }));
