@@ -164,6 +164,24 @@ const MongoAggregateSchema = z.object({
   limit: z.number().int().min(1).max(10000),
   requestId: z.string().min(1).max(128),
 });
+const MongoIndexSchema = z.object({
+  name: z.string().trim().min(1).max(128).refine((name) => name !== "_id_" && name !== "*", "Choose a non-reserved index name."),
+  keys: z.array(z.object({
+    field: z.string().trim().min(1).max(255),
+    direction: z.union([z.literal(1), z.literal(-1), z.literal("text"), z.literal("hashed")]),
+  })).min(1).max(32),
+  unique: z.boolean().optional(),
+  sparse: z.boolean().optional(),
+  expireAfterSeconds: z.number().int().min(0).max(2147483647).optional(),
+  partialFilter: z.string().max(16384).optional(),
+}).superRefine((spec, ctx) => {
+  if (new Set(spec.keys.map((k) => k.field)).size !== spec.keys.length)
+    ctx.addIssue({ code: "custom", message: "Index fields must be unique." });
+  if (spec.expireAfterSeconds !== undefined && spec.keys.length !== 1)
+    ctx.addIssue({ code: "custom", message: "TTL indexes require one field." });
+  if (spec.sparse && spec.partialFilter?.trim())
+    ctx.addIssue({ code: "custom", message: "Sparse and partial options cannot be combined." });
+});
 const MongoDocumentChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), collection: z.string().min(1).max(255), document: z.string().max(16_777_216) }),
   z.object({ kind: z.literal("replace"), collection: z.string().min(1).max(255), original: z.string().max(16_777_216), document: z.string().max(16_777_216) }),
@@ -402,6 +420,31 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       return null;
     }),
 
+  mongoIndexes: (collection) => wrap(async () => {
+    const a = live();
+    if (!a.mongoIndexes) throw new Error("MongoDB index listing requires a MongoDB connection.");
+    return a.mongoIndexes(z.string().min(1).max(255).parse(collection));
+  }),
+  mongoCreateIndex: (collection, raw) => wrap(async () => {
+    const a = schemaWritable();
+    if (!a.mongoCreateIndex) throw new Error("MongoDB index management requires a MongoDB connection.");
+    const name = z.string().min(1).max(255).parse(collection);
+    const spec = MongoIndexSchema.parse(raw);
+    await audited({ kind: "schema.alterTable", table: name, summary: `Created index ${spec.name} on ${name}`, details: { index: spec.name } },
+      () => a.mongoCreateIndex!(name, spec));
+    return null;
+  }),
+  mongoDropIndex: (collection, rawName, confirmName) => wrap(async () => {
+    const a = schemaWritable();
+    if (!a.mongoDropIndex) throw new Error("MongoDB index management requires a MongoDB connection.");
+    const c = z.string().min(1).max(255).parse(collection);
+    const name = z.string().min(1).max(128).parse(rawName);
+    if (name !== confirmName) throw new Error("Type the index name to confirm deletion.");
+    if (name === "_id_" || name === "*") throw new Error("This index cannot be deleted.");
+    await audited({ kind: "schema.alterTable", table: c, summary: `Deleted index ${name} from ${c}`, details: { index: name } },
+      () => a.mongoDropIndex!(c, name));
+    return null;
+  }),
   mongoAggregate: (request) => wrap(async () => {
     const a = live();
     if (!a.mongoAggregate) throw new Error("Aggregation requires a MongoDB connection.");

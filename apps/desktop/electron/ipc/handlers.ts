@@ -49,6 +49,9 @@ export function registerIpc() {
   ipcMain.handle(IPC.listQueries, () => studioService.listQueries());
   ipcMain.handle(IPC.saveQuery, (_e, input: SaveQueryInput) => studioService.saveQuery(input));
   ipcMain.handle(IPC.deleteQuery, (_e, id: string) => studioService.deleteQuery(id));
+  ipcMain.handle(IPC.mongoIndexes, (_e, collection: string) => studioService.mongoIndexes(collection));
+  ipcMain.handle(IPC.mongoCreateIndex, (_e, collection: string, spec) => studioService.mongoCreateIndex(collection, spec));
+  ipcMain.handle(IPC.mongoDropIndex, (_e, collection: string, name: string, confirm: string) => studioService.mongoDropIndex(collection, name, confirm));
   ipcMain.handle(IPC.mongoAggregate, (_e, request) => studioService.mongoAggregate(request));
   ipcMain.handle(IPC.mongoCancelAggregate, (_e, id: string) => studioService.mongoCancelAggregate(id));
   ipcMain.handle(IPC.mongoGetDocument, (_e, collection: string, id: string) => studioService.mongoGetDocument(collection, id));
