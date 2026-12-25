@@ -1,9 +1,11 @@
-import { MongoClient, type Collection, type Db, type Document } from "mongodb";
+import { BSON, MongoClient, type Collection, type Db, type Document } from "mongodb";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { MongoFindRequest, MongoFindPage } from "@nosql-studio/shared-types";
 import { MongoFindPages, parseFindDocument, parseFindSort } from "./find";
 import { documentText, originalFilter, parseDocument, parseIdentifier, sameIdentifier } from "./documents";
 import type { MongoDocumentChange } from "@nosql-studio/shared-types";
+import type { MongoAggregateRequest, MongoAggregateResult } from "@nosql-studio/shared-types";
+import { parsePipeline } from "./aggregation";
 import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
@@ -20,6 +22,33 @@ export class MongoDbAdapter implements DatabaseAdapter {
   private client: MongoClient | null = null;
   private database: Db | null = null;
   private pages = new MongoFindPages();
+  private aggregations = new Map<string, AbortController>();
+
+  async mongoAggregate(request: MongoAggregateRequest): Promise<MongoAggregateResult> {
+    if (this.aggregations.has(request.requestId)) throw new Error("This aggregation is already running.");
+    const pipeline = parsePipeline(request.pipeline);
+    const controller = new AbortController();
+    this.aggregations.set(request.requestId, controller);
+    const started = Date.now();
+    try {
+      const cursor = this.collection(request.collection).aggregate(pipeline, {
+        signal: controller.signal, maxTimeMS: 30_000,
+      }).limit(request.limit + 1);
+      try {
+        const docs = await cursor.toArray();
+        const items = docs.slice(0, request.limit).map((doc) =>
+          BSON.EJSON.serialize(doc, { relaxed: true }) as MongoAggregateResult["items"][number]);
+        return { items, truncated: docs.length > request.limit, ms: Date.now() - started };
+      } finally { await cursor.close().catch(() => undefined); }
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("Aggregation cancelled.");
+      throw error;
+    } finally { this.aggregations.delete(request.requestId); }
+  }
+
+  async mongoCancelAggregate(requestId: string): Promise<void> {
+    this.aggregations.get(requestId)?.abort();
+  }
 
   async mongoGetDocument(collection: string, id: string): Promise<string> {
     const doc = await this.collection(collection).findOne(
@@ -124,7 +153,10 @@ export class MongoDbAdapter implements DatabaseAdapter {
         } catch { /* Collection metadata remains available without a count. */ }
       }));
     }
-    if (db !== current) await this.pages.closeAll();
+    if (db !== current) {
+      for (const controller of this.aggregations.values()) controller.abort();
+      await this.pages.closeAll();
+    }
     this.database = db;
     return { database: db.databaseName, databases, collections, databaseListWarning };
   }
@@ -220,6 +252,7 @@ export class MongoDbAdapter implements DatabaseAdapter {
   async restoreBackup(_backupArn: string, _targetTable: string): Promise<void> { return unsupported("managed backup restore"); }
   async restorePointInTime(_table: string, _targetTable: string, _restoreDateTime: Date): Promise<void> { return unsupported("point-in-time restore"); }
   async disconnect(): Promise<void> {
+    for (const controller of this.aggregations.values()) controller.abort();
     await this.pages.closeAll();
     const client = this.client;
     this.client = null;

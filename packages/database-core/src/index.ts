@@ -2,6 +2,8 @@ import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableB
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
+  mongoAggregate?(request: import("@nosql-studio/shared-types").MongoAggregateRequest): Promise<import("@nosql-studio/shared-types").MongoAggregateResult>;
+  mongoCancelAggregate?(requestId: string): Promise<void>;
   mongoGetDocument?(collection: string, id: string): Promise<string>;
   mongoChangeDocument?(change: import("@nosql-studio/shared-types").MongoDocumentChange): Promise<void>;
   mongoFind?(request: import("@nosql-studio/shared-types").MongoFindRequest): Promise<import("@nosql-studio/shared-types").MongoFindPage>;
