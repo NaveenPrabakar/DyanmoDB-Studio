@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Database, Folder, RefreshCw, Table2 } from "lucide-react";
 import { useApp } from "../../stores/app";
 
-export function MongoBrowser() {
+export function MongoBrowser({ filter = "" }: { filter?: string }) {
   const { connection, mongoCatalog, loadMongoCatalog, openTable, activeTab } = useApp();
   const [expanded, setExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export function MongoBrowser() {
         {mongoCatalog && <>
           <div className="flex items-center gap-1 text-muted"><Folder size={13} /> Collections ({mongoCatalog.collections.length})</div>
           {!mongoCatalog.collections.length && <p className="text-muted">No collections in this database.</p>}
-          {mongoCatalog.collections.map((c) => <button key={c.name} onDoubleClick={() => openTable(c.name)}
+          {mongoCatalog.collections.filter((c) => c.name.toLowerCase().includes(filter.trim().toLowerCase())).map((c) => <button key={c.name} onDoubleClick={() => openTable(c.name)}
             onClick={() => openTable(c.name)} title={`${c.type}${c.estimatedCount === undefined ? "" : ` · about ${c.estimatedCount.toLocaleString()} documents`}`}
             className={`flex w-full items-center gap-1 rounded px-1 py-1 text-left hover:bg-border/40 ${activeTab === c.name ? "bg-accent/25" : ""}`}>
             <Table2 size={13} className="shrink-0 text-accent" />

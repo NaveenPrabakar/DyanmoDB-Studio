@@ -3,10 +3,14 @@ import { useApp } from "../stores/app";
 export function StatusBar() {
   const { connection, activeTab, stats } = useApp();
   const s = activeTab ? stats[activeTab] : undefined;
+  const engine = connection?.engine === "mongodb" ? "MongoDB" : "DynamoDB";
   return (
-    <footer className="flex h-6 items-center justify-between border-t border-border bg-raised px-3 text-[12px] text-muted">
-      <span>{connection ? `${connection.name} · ${connection.environment ?? "development"} · ${connection.region} · DynamoDB${connection.endpoint ? ` · ${connection.endpoint}` : ""}${connection.ssh ? " · SSH tunnel" : ""}` : "Not connected"}</span>
-      <span>{s ? `${s.rows.toLocaleString()} rows · ${s.scanned != null ? `${s.scanned.toLocaleString()} scanned · ` : ""}${s.ms} ms${s.cu != null ? ` · ${s.cu} RCU` : ""}` : "Ready"}</span>
+    <footer className="studio-chrome flex h-7 shrink-0 items-center justify-between gap-3 px-3 text-[11px]">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className={`h-2 w-2 shrink-0 rounded-full ${connection ? "bg-emerald-400" : "bg-slate-400"}`} />
+        <span className="truncate">{connection ? `${connection.name} · ${engine} · ${connection.environment ?? "development"}` : "Disconnected"}</span>
+      </span>
+      <span className="studio-chrome-muted shrink-0">{s ? `${s.rows.toLocaleString()} rows · ${s.ms} ms${s.cu != null ? ` · ${s.cu} RCU` : ""}` : "Ready"}</span>
     </footer>
   );
 }
