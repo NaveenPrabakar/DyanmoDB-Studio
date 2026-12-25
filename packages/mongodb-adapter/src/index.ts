@@ -2,6 +2,8 @@ import { MongoClient, type Collection, type Db, type Document } from "mongodb";
 import type { DatabaseAdapter } from "@nosql-studio/database-core";
 import type { MongoFindRequest, MongoFindPage } from "@nosql-studio/shared-types";
 import { MongoFindPages, parseFindDocument, parseFindSort } from "./find";
+import { documentText, originalFilter, parseDocument, parseIdentifier, sameIdentifier } from "./documents";
+import type { MongoDocumentChange } from "@nosql-studio/shared-types";
 import type { ConnectionConfig, MongoCatalog, Item, ItemsPage, ItemsRequest, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
 
 const unsupported = (operation: string): never => { throw new Error(`MongoDB does not support ${operation} through the shared database interface.`); };
@@ -18,6 +20,36 @@ export class MongoDbAdapter implements DatabaseAdapter {
   private client: MongoClient | null = null;
   private database: Db | null = null;
   private pages = new MongoFindPages();
+
+  async mongoGetDocument(collection: string, id: string): Promise<string> {
+    const doc = await this.collection(collection).findOne(
+      { _id: { $eq: parseIdentifier(id) } } as never, { promoteValues: false });
+    if (!doc) throw new Error("This document no longer exists.");
+    return documentText(doc);
+  }
+
+  async mongoChangeDocument(change: MongoDocumentChange): Promise<void> {
+    const collection = this.collection(change.collection);
+    if (change.kind === "create") {
+      await collection.insertOne(parseDocument(change.document, "Document") as never);
+      return;
+    }
+    const original = parseDocument(change.original, "Original document");
+    const filter = originalFilter(original);
+    if (change.kind === "replace") {
+      const replacement = parseDocument(change.document, "Document");
+      if (!Object.hasOwn(replacement, "_id") || !sameIdentifier(original._id, replacement._id)) {
+        throw new Error("The _id of an existing document cannot be changed.");
+      }
+      const result = await collection.replaceOne(filter as never, replacement as never);
+      if (result.matchedCount) return;
+    } else {
+      const result = await collection.deleteOne(filter as never);
+      if (result.deletedCount) return;
+    }
+    const exists = await collection.findOne({ _id: { $eq: original._id } } as never, { projection: { _id: 1 } });
+    throw new Error(exists ? "This document changed since it was opened. Reload it and try again." : "This document no longer exists.");
+  }
 
   async mongoFind(request: MongoFindRequest): Promise<MongoFindPage> {
     if ("token" in request) return this.pages.next(request.token);

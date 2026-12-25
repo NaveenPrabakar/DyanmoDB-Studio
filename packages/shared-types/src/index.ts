@@ -163,6 +163,10 @@ export interface MongoFindPage {
   totalShown: number;
   ms: number;
 }
+export type MongoDocumentChange =
+  | { kind: "create"; collection: string; document: string }
+  | { kind: "replace"; collection: string; original: string; document: string }
+  | { kind: "delete"; collection: string; original: string };
 
 export interface VectorSearchRequest { table: string; indexName: string; vector: number[]; topK: number }
 export interface VectorSearchResult { item: Item; score: number }
@@ -219,6 +223,8 @@ export const IPC = {
   restorePointInTime: "table:pitr-restore",
   mongoCatalog: "mongo:catalog",
   mongoFind: "mongo:find",
+  mongoGetDocument: "mongo:get-document",
+  mongoChangeDocument: "mongo:change-document",
   mongoCloseCursor: "mongo:close-cursor",
   listTables: "table:list",
   queryItems: "items:query",
@@ -263,6 +269,8 @@ export interface StudioApi {
   restorePointInTime(table: string, targetTable: string, restoreDateTime: string): Promise<Result<null>>;
   mongoCatalog(database?: string): Promise<Result<MongoCatalog>>;
   mongoFind(request: MongoFindRequest): Promise<Result<MongoFindPage>>;
+  mongoGetDocument(collection: string, id: string): Promise<Result<string>>;
+  mongoChangeDocument(change: MongoDocumentChange): Promise<Result<null>>;
   mongoCloseCursor(token: string): Promise<Result<null>>;
   listTables(): Promise<Result<string[]>>;
   queryItems(req: ItemsRequest): Promise<Result<ItemsPage>>;

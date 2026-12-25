@@ -73,7 +73,10 @@ export class MongoFindPages {
       for (let i = 0; i < Math.min(state.remaining, state.pageSize); i++) {
         const doc = await state.cursor.next();
         if (doc === null) break;
-        items.push(EJSON.serialize(doc, { relaxed: true }) as MongoFindPage["items"][number]);
+        const item = EJSON.serialize(doc, { relaxed: true }) as MongoFindPage["items"][number];
+        // Identifiers must round-trip exactly when a document is opened for editing.
+        if (Object.hasOwn(doc, "_id")) item._id = EJSON.serialize(doc._id, { relaxed: false });
+        items.push(item);
       }
       state.remaining -= items.length;
       state.total += items.length;

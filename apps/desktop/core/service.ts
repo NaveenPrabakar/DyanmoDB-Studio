@@ -158,6 +158,11 @@ const MongoFindSchema = z.union([
     pageSize: z.number().int().min(1).max(200),
   }),
 ]);
+const MongoDocumentChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("create"), collection: z.string().min(1).max(255), document: z.string().max(16_777_216) }),
+  z.object({ kind: z.literal("replace"), collection: z.string().min(1).max(255), original: z.string().max(16_777_216), document: z.string().max(16_777_216) }),
+  z.object({ kind: z.literal("delete"), collection: z.string().min(1).max(255), original: z.string().max(16_777_216) }),
+]);
 const VectorSearchRequestSchema = z.object({
   table: z.string().trim().min(1, "Choose a table"),
   indexName: z.string().trim().min(3).max(255).regex(/^[a-zA-Z0-9_.-]+$/, "Enter a valid vector index name"),
@@ -391,6 +396,23 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       return null;
     }),
 
+  mongoGetDocument: (collection, id) => wrap(async () => {
+    const a = live();
+    if (!a.mongoGetDocument) throw new Error("Document editing requires a MongoDB connection.");
+    return a.mongoGetDocument(z.string().min(1).max(255).parse(collection), z.string().min(1).max(16384).parse(id));
+  }),
+  mongoChangeDocument: (raw) => wrap(async () => {
+    const a = writable();
+    if (!a.mongoChangeDocument) throw new Error("Document editing requires a MongoDB connection.");
+    const change = MongoDocumentChangeSchema.parse(raw);
+    const kind = change.kind === "delete" ? "item.delete" as const : "item.put" as const;
+    await audited({
+      kind, table: change.collection,
+      summary: `${change.kind === "create" ? "Created" : change.kind === "replace" ? "Replaced" : "Deleted"} document in ${change.collection}`,
+      details: { note: "MongoDB document changes cannot be restored from this log." },
+    }, () => a.mongoChangeDocument!(change));
+    return null;
+  }),
   mongoFind: (request) => wrap(async () => {
     const a = live();
     if (!a.mongoFind) throw new Error("Document explorer queries require a MongoDB connection.");
@@ -574,6 +596,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   putItem: (table, item) =>
     wrap(async () => {
       const a = writable();
+      if (a.engine === "mongodb") throw new Error("Use the MongoDB document editor to create or replace documents.");
       const t = z.string().min(1).parse(table);
       const it = ItemSchema.parse(item) as Item;
       let key: Item | undefined;
@@ -595,6 +618,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   deleteItem: (table, key) =>
     wrap(async () => {
       const a = writable();
+      if (a.engine === "mongodb") throw new Error("Use the MongoDB document editor to delete documents.");
       const t = z.string().min(1).parse(table);
       const k = ItemSchema.parse(key) as Item;
       const snap = await snapshot(a, t, k);
@@ -615,6 +639,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       if (!e || !e.ok || !e.restorable || !e.table) throw new Error("This operation can't be restored.");
       if (!current || (e.connection.id !== current.id && !(e.connection.name === current.name && e.connection.region === current.region))) throw new Error(`Connect to "${e.connection.name}" (${e.connection.region}) first. This change was made there.`);
       const a = writable();
+      if (a.engine === "mongodb") throw new Error("MongoDB document changes cannot be restored from this log.");
       if (current.database !== e.connection.database) throw new Error("Select the database where this change was made before restoring it.");
       const table = e.table;
       const key = ItemSchema.parse(e.details?.key) as Item;
