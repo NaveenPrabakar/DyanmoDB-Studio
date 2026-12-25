@@ -8,7 +8,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errors.append("pageerror: "+str(e)))
     pg.on("dialog", lambda d: d.accept())
     dlg = lambda name: pg.get_by_role("dialog", name=name)
-    badge = lambda: pg.locator("div.ml-auto span.rounded-sm").first.inner_text()
+    badge = lambda: pg.get_by_test_id("connection-mode").inner_text()
 
     pg.goto("http://127.0.0.1:3995"); pg.wait_for_selector("text=Remember this connection")
     pg.get_by_label("Authentication").select_option("local"); pg.get_by_placeholder("http://localhost:8000").fill("http://127.0.0.1:8003")

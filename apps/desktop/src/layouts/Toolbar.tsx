@@ -17,7 +17,7 @@ export function Toolbar() {
       <span className="mx-1 h-5 w-px bg-border" />
       <Btn icon={SunMoon} label="Toggle theme" onClick={toggleTheme} />
       <div className="ml-auto flex items-center gap-2 text-[12px]">
-        {connection ? <span className={`flex items-center gap-1 rounded px-2 py-0.5 ${connection.environment === "production" || !connection.readOnly ? "bg-danger/15 text-danger" : "bg-ok/15 text-ok"}`}>
+        {connection ? <span data-testid="connection-mode" className={`flex items-center gap-1 rounded px-2 py-0.5 ${connection.environment === "production" || !connection.readOnly ? "bg-danger/15 text-danger" : "bg-ok/15 text-ok"}`}>
           {connection.readOnly ? <Lock size={12} /> : <Unlock size={12} />}{connection.environment === "production" ? "PRODUCTION · " : ""}{connection.readOnly ? "Read-only" : connection.allowSchemaChanges ? "Read / write + schema" : "Read / write"}
         </span> : <span className="text-muted">No active connection</span>}
         {connection && <Btn icon={Unplug} label="Disconnect" onClick={() => void disconnect()} />}
