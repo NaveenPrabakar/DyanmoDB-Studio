@@ -167,6 +167,17 @@ export type MongoDocumentChange =
   | { kind: "create"; collection: string; document: string }
   | { kind: "replace"; collection: string; original: string; document: string }
   | { kind: "delete"; collection: string; original: string };
+export interface MongoAggregateRequest {
+  collection: string;
+  pipeline: string;
+  limit: number;
+  requestId: string;
+}
+export interface MongoAggregateResult {
+  items: Item[];
+  truncated: boolean;
+  ms: number;
+}
 
 export interface VectorSearchRequest { table: string; indexName: string; vector: number[]; topK: number }
 export interface VectorSearchResult { item: Item; score: number }
@@ -223,6 +234,8 @@ export const IPC = {
   restorePointInTime: "table:pitr-restore",
   mongoCatalog: "mongo:catalog",
   mongoFind: "mongo:find",
+  mongoAggregate: "mongo:aggregate",
+  mongoCancelAggregate: "mongo:cancel-aggregate",
   mongoGetDocument: "mongo:get-document",
   mongoChangeDocument: "mongo:change-document",
   mongoCloseCursor: "mongo:close-cursor",
@@ -269,6 +282,8 @@ export interface StudioApi {
   restorePointInTime(table: string, targetTable: string, restoreDateTime: string): Promise<Result<null>>;
   mongoCatalog(database?: string): Promise<Result<MongoCatalog>>;
   mongoFind(request: MongoFindRequest): Promise<Result<MongoFindPage>>;
+  mongoAggregate(request: MongoAggregateRequest): Promise<Result<MongoAggregateResult>>;
+  mongoCancelAggregate(requestId: string): Promise<Result<null>>;
   mongoGetDocument(collection: string, id: string): Promise<Result<string>>;
   mongoChangeDocument(change: MongoDocumentChange): Promise<Result<null>>;
   mongoCloseCursor(token: string): Promise<Result<null>>;

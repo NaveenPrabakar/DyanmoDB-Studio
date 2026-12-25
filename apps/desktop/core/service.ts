@@ -158,6 +158,12 @@ const MongoFindSchema = z.union([
     pageSize: z.number().int().min(1).max(200),
   }),
 ]);
+const MongoAggregateSchema = z.object({
+  collection: z.string().min(1).max(255),
+  pipeline: z.string().max(65536),
+  limit: z.number().int().min(1).max(10000),
+  requestId: z.string().min(1).max(128),
+});
 const MongoDocumentChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), collection: z.string().min(1).max(255), document: z.string().max(16_777_216) }),
   z.object({ kind: z.literal("replace"), collection: z.string().min(1).max(255), original: z.string().max(16_777_216), document: z.string().max(16_777_216) }),
@@ -396,6 +402,17 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       return null;
     }),
 
+  mongoAggregate: (request) => wrap(async () => {
+    const a = live();
+    if (!a.mongoAggregate) throw new Error("Aggregation requires a MongoDB connection.");
+    return a.mongoAggregate(MongoAggregateSchema.parse(request));
+  }),
+  mongoCancelAggregate: (requestId) => wrap(async () => {
+    const a = live();
+    if (!a.mongoCancelAggregate) throw new Error("Aggregation requires a MongoDB connection.");
+    await a.mongoCancelAggregate(z.string().min(1).max(128).parse(requestId));
+    return null;
+  }),
   mongoGetDocument: (collection, id) => wrap(async () => {
     const a = live();
     if (!a.mongoGetDocument) throw new Error("Document editing requires a MongoDB connection.");
