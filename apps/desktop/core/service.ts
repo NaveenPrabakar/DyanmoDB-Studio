@@ -147,6 +147,17 @@ const ItemsRequestSchema = z.object({
   startKey: ItemSchema.optional(),
   forward: z.boolean().optional(),
 });
+const MongoFindSchema = z.union([
+  z.object({ token: z.string().uuid() }),
+  z.object({
+    collection: z.string().min(1).max(255),
+    filter: z.string().max(16384).optional(),
+    sort: z.string().max(16384).optional(),
+    projection: z.string().max(16384).optional(),
+    limit: z.number().int().min(1).max(10000),
+    pageSize: z.number().int().min(1).max(200),
+  }),
+]);
 const VectorSearchRequestSchema = z.object({
   table: z.string().trim().min(1, "Choose a table"),
   indexName: z.string().trim().min(3).max(255).regex(/^[a-zA-Z0-9_.-]+$/, "Enter a valid vector index name"),
@@ -380,6 +391,17 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       return null;
     }),
 
+  mongoFind: (request) => wrap(async () => {
+    const a = live();
+    if (!a.mongoFind) throw new Error("Document explorer queries require a MongoDB connection.");
+    return a.mongoFind(MongoFindSchema.parse(request));
+  }),
+  mongoCloseCursor: (token) => wrap(async () => {
+    const a = live();
+    if (!a.mongoCloseCursor) throw new Error("Document explorer queries require a MongoDB connection.");
+    await a.mongoCloseCursor(z.string().uuid().parse(token));
+    return null;
+  }),
   mongoCatalog: (database) => wrap(async () => {
     const a = live();
     if (!a.mongoCatalog) throw new Error("Database browsing is available for MongoDB connections.");

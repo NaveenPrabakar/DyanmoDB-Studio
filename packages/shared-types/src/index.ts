@@ -153,6 +153,17 @@ export interface ItemsRequest {
 }
 export interface ItemsPage { items: Item[]; lastKey: Item | null; count: number; scannedCount: number; consumedCapacity?: number; ms: number }
 
+export type MongoFindRequest =
+  | { collection: string; filter?: string; sort?: string; projection?: string; limit: number; pageSize: number }
+  | { token: string };
+export interface MongoFindPage {
+  items: Item[];
+  nextToken: string | null;
+  truncated: boolean;
+  totalShown: number;
+  ms: number;
+}
+
 export interface VectorSearchRequest { table: string; indexName: string; vector: number[]; topK: number }
 export interface VectorSearchResult { item: Item; score: number }
 export interface VectorSearchResponse { results: VectorSearchResult[]; vectorSearchRequestBytes?: number; ms: number }
@@ -207,6 +218,8 @@ export const IPC = {
   restoreBackup: "table:backup-restore",
   restorePointInTime: "table:pitr-restore",
   mongoCatalog: "mongo:catalog",
+  mongoFind: "mongo:find",
+  mongoCloseCursor: "mongo:close-cursor",
   listTables: "table:list",
   queryItems: "items:query",
   searchVectors: "items:search-vectors",
@@ -249,6 +262,8 @@ export interface StudioApi {
   restoreBackup(table: string, backupArn: string, targetTable: string): Promise<Result<null>>;
   restorePointInTime(table: string, targetTable: string, restoreDateTime: string): Promise<Result<null>>;
   mongoCatalog(database?: string): Promise<Result<MongoCatalog>>;
+  mongoFind(request: MongoFindRequest): Promise<Result<MongoFindPage>>;
+  mongoCloseCursor(token: string): Promise<Result<null>>;
   listTables(): Promise<Result<string[]>>;
   queryItems(req: ItemsRequest): Promise<Result<ItemsPage>>;
   searchVectors(req: VectorSearchRequest): Promise<Result<VectorSearchResponse>>;
