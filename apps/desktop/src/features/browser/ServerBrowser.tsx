@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { ChevronRight, ChevronDown, Server, Folder, Table2, KeyRound, ListTree, Plus, Trash2, Bookmark, Star, SquareTerminal } from "lucide-react";
+import { ChevronRight, ChevronDown, Server, Folder, Table2, KeyRound, ListTree, Plus, Trash2, Bookmark, Star, SquareTerminal, PanelLeft, Search } from "lucide-react";
 import { useApp } from "../../stores/app";
 import { MongoBrowser } from "./MongoBrowser";
 import { useTableDetails } from "../../hooks/useTableDetails";
@@ -12,7 +12,7 @@ function Row({ depth, caret, icon, label, hint, active, onClick, onDoubleClick, 
 }) {
   return (
     <div onClick={onClick} onDoubleClick={onDoubleClick} style={{ paddingLeft: 6 + depth * 14 }}
-      className={`group flex h-[22px] cursor-default items-center gap-1 whitespace-nowrap pr-1 ${active ? "bg-accent/25" : "hover:bg-border/40"}`}>
+      className={`group flex h-[25px] cursor-default items-center gap-1 whitespace-nowrap pr-1 ${active ? "bg-accent/15 text-accent" : "hover:bg-raised"}`}>
       <span className="w-3.5 text-muted">{caret === null || caret === undefined ? null : caret ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
       {icon}
       <span className="truncate">{label}</span>
@@ -54,10 +54,19 @@ export function ServerBrowser() {
   const [folders, setFolders] = useState<Record<string, boolean>>({});
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const matches = (name: string) => name.toLowerCase().includes(filter.trim().toLowerCase());
   const allow = connection?.allowSchemaChanges ?? false;
   return (
-    <aside className="flex min-h-0 flex-col border-r border-border bg-panel">
-      <div className="border-b border-border bg-raised px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Server Browser</div>
+    <aside className="workbench-pane flex min-h-0 min-w-0 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-raised px-3">
+        <PanelLeft size={15} className="text-accent" />
+        <span className="font-semibold">Object Explorer</span>
+      </div>
+      <div className="relative border-b border-border p-2">
+        <Search size={14} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+        <input aria-label="Filter objects" placeholder="Filter objects…" value={filter} onChange={(e) => { setFilter(e.target.value); setOpen({ conn: true, tables: true }); setSavedOpen(true); }} className="w-full rounded-md bg-raised py-1.5 pl-7 text-[12px]" />
+      </div>
       <div className="min-h-0 flex-1 overflow-auto py-1">
         {!connection && <div className="px-3 py-2 text-muted">No connection. File → Connections…</div>}
         {connection && (
@@ -65,7 +74,7 @@ export function ServerBrowser() {
             <div onClick={() => setOpen({ ...open, conn: !open.conn })}>
               <Row depth={0} caret={open.conn} icon={<Server size={14} className="text-ok" />} label={connection.name} hint={connection.engine === "mongodb" ? "MongoDB" : connection.region} />
             </div>
-            {open.conn && connection.engine === "mongodb" && <MongoBrowser />}
+            {open.conn && connection.engine === "mongodb" && <MongoBrowser filter={filter} />}
             {open.conn && connection.engine === "dynamodb" && (
               <>
                 <div onClick={() => setOpen({ ...open, tables: !open.tables })}>
@@ -73,7 +82,7 @@ export function ServerBrowser() {
                     actions={<button aria-label="Create table" disabled={!allow} title={allow ? "Create table…" : 'Turn on "Allow schema changes" for this connection to create tables'}
                       onClick={(e) => { e.stopPropagation(); setCreating(true); }} className="rounded-sm p-0.5 text-muted hover:bg-border hover:text-fg"><Plus size={13} /></button>} />
                 </div>
-                {open.tables && tables.map((t) => <TableNode key={t} name={t} canEdit={allow} onDelete={() => setDeleting(t)} />)}
+                {open.tables && tables.filter(matches).map((t) => <TableNode key={t} name={t} canEdit={allow} onDelete={() => setDeleting(t)} />)}
               </>
             )}
           </>
@@ -89,7 +98,7 @@ export function ServerBrowser() {
                   <Row depth={1} caret={folders[folder] !== false} icon={<Folder size={13} className="text-amber-500" />} label={folder}
                     hint={`(${queries.filter((q) => (q.folder || "Unfiled") === folder).length})`} />
                 </div>
-                {folders[folder] !== false && queries.filter((q) => (q.folder || "Unfiled") === folder).map((q) => (
+                {folders[folder] !== false && queries.filter((q) => (q.folder || "Unfiled") === folder && matches(q.name)).map((q) => (
                   <Row key={q.id} depth={2} icon={q.favorite ? <Star size={12} className="fill-amber-500 text-amber-500" /> : <SquareTerminal size={12} className="text-ok" />} label={q.name}
                     onDoubleClick={() => openSavedQuery(q)}
                     actions={<button aria-label={`Delete saved query ${q.name}`} title="Delete saved query" onClick={(e) => {

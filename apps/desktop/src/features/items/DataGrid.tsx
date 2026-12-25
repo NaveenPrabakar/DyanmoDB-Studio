@@ -32,12 +32,12 @@ export function DataGrid({ items, keyNames, scores, selected, onSelect, onOpen }
   if (items.length === 0) return <div className="grid h-full place-items-center text-muted">No items</div>;
 
   return (
-    <table className="w-max min-w-full border-collapse">
+    <table className="result-grid w-max min-w-full border-collapse text-[12px]">
       <thead className="sticky top-0 z-10 bg-raised">
         <tr>
-          <th className="w-10 border border-border px-1 py-1 text-right font-normal text-muted">#</th>
+          <th className="w-10 border border-border px-2 py-1.5 text-right font-normal text-muted">#</th>
           {columns.map((c) => (
-            <th key={c} onClick={scores ? undefined : () => toggleSort(c)} className={`${scores ? "" : "cursor-pointer hover:bg-border/50"} select-none whitespace-nowrap border border-border px-2 py-1 text-left font-medium`}>
+            <th key={c} onClick={scores ? undefined : () => toggleSort(c)} className={`${scores ? "" : "cursor-pointer hover:bg-border/50"} select-none whitespace-nowrap border border-border px-3 py-1.5 text-left font-semibold`}>
               <span className="inline-flex items-center gap-1">
                 {keyNames.includes(c) && <KeyRound size={11} className="text-amber-500" />}{c}
                 {sort?.col === c && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
@@ -49,7 +49,7 @@ export function DataGrid({ items, keyNames, scores, selected, onSelect, onOpen }
       </thead>
       <tbody>
         {order.map((i, row) => (
-          <tr key={i} onClick={() => onSelect(i)} onDoubleClick={() => onOpen(i)} className={selected === i ? "bg-accent/25" : row % 2 ? "bg-raised/30" : ""}>
+          <tr key={i} onClick={() => onSelect(i)} onDoubleClick={() => onOpen(i)} className={selected === i ? "bg-accent/20" : row % 2 ? "bg-raised/50" : ""}>
             <td className="border border-border px-1 py-0.5 text-right text-muted">{row + 1}</td>
             {columns.map((c) => {
               const v = items[i][c];

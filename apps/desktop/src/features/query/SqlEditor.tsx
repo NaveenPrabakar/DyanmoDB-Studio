@@ -13,9 +13,24 @@ export function SqlEditor({ value, onChange, onRun }: Props) {
 
   useEffect(() => {
     setupMonaco();
+    for (const dark of [false, true]) {
+      monaco.editor.defineTheme(dark ? "studio-dark" : "studio-light", {
+        base: dark ? "vs-dark" : "vs", inherit: true, rules: [],
+        colors: {
+          "editor.background": dark ? "#192631" : "#ffffff",
+          "editor.foreground": dark ? "#dee8ee" : "#202e3b",
+          "editorLineNumber.foreground": dark ? "#728a9b" : "#8497a5",
+          "editorLineNumber.activeForeground": dark ? "#43c7c0" : "#006f7b",
+          "editor.lineHighlightBackground": dark ? "#22313e" : "#f3f7f9",
+          "editor.selectionBackground": dark ? "#245b65" : "#c5e7eb",
+        },
+      });
+    }
     const ed = monaco.editor.create(host.current!, {
-      value, language: "sql", theme: theme === "dark" ? "vs-dark" : "vs",
-      automaticLayout: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false, tabSize: 2, wordWrap: "on", padding: { top: 6 },
+      value, language: "sql", theme: theme === "dark" ? "studio-dark" : "studio-light",
+      automaticLayout: true, minimap: { enabled: false }, fontSize: 13, fontFamily: "Cascadia Code, Consolas, monospace",
+      scrollBeyondLastLine: false, tabSize: 2, wordWrap: "on", padding: { top: 12 },
+      lineNumbersMinChars: 3, glyphMargin: false, renderLineHighlight: "line",
     });
     ed.onDidChangeModelContent(() => onChange(ed.getValue()));
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => run.current());
@@ -24,7 +39,7 @@ export function SqlEditor({ value, onChange, onRun }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { monaco.editor.setTheme(theme === "dark" ? "vs-dark" : "vs"); }, [theme]);
+  useEffect(() => { monaco.editor.setTheme(theme === "dark" ? "studio-dark" : "studio-light"); }, [theme]);
   // External changes (e.g. picking from history) flow into the editor.
   useEffect(() => { if (editor.current && editor.current.getValue() !== value) editor.current.setValue(value); }, [value]);
 

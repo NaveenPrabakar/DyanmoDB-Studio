@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { Play, Eraser, ChevronsDown, Table, Braces, Download, Bookmark, ListTree, FileText, Sparkles } from "lucide-react";
 import type { ExportSource, Item } from "@nosql-studio/shared-types";
 import { studio } from "../../lib/studio";
@@ -44,6 +44,12 @@ const remember = (statement: string, parameters: string): HistoryEntry[] => {
 const isSelect = (s: string) => /^\s*select\b/i.test(s);
 
 export function QueryTab({ id }: { id: string }) {
+  const splitHost = useRef<HTMLDivElement>(null);
+  const [editorHeight, setEditorHeight] = useState(240);
+  const resizeEditor = (height: number) => {
+    const available = splitHost.current?.clientHeight ?? 500;
+    setEditorHeight(Math.max(90, Math.min(height, Math.max(90, available - 130))));
+  };
   const draft = useApp((s) => s.drafts[id] ?? "");
   const readOnly = useApp((s) => s.connection?.readOnly ?? true);
   const connection = useApp((s) => s.connection);
@@ -167,7 +173,7 @@ export function QueryTab({ id }: { id: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 bg-panel">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref={splitHost} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-bg/40 p-2">
         <button onClick={() => run()} disabled={busy} title="Run (Ctrl+Enter)" className="flex items-center gap-1 rounded-sm bg-accent px-2.5 py-1 text-white"><Play size={13} />Run</button>
         <button onClick={() => { setPilotLoaded(true); setPilotOpen((open) => !open); }} aria-pressed={pilotOpen} title="Toggle DyanoPilot" className={`flex items-center gap-1 rounded-sm border border-border px-2 py-1 ${pilotOpen ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Sparkles size={13} />DyanoPilot</button>
@@ -194,18 +200,26 @@ export function QueryTab({ id }: { id: string }) {
         </label>
         <input className="min-w-[160px] flex-1 font-mono text-[12px]" placeholder='Parameters for ? placeholders, e.g. ["abc", 42]' value={paramsText} onChange={(e) => { setParamsText(e.target.value); setQueryParams(id, e.target.value); }} />
         <span className="text-[11px] text-muted">{readOnly ? "Read-only: SELECT only" : "Read / write"}</span>
-        <div className="flex overflow-hidden rounded-sm border border-border">
-          {([["table", Table], ["json", Braces], ["tree", ListTree], ["documents", FileText]] as const).map(([v, Icon]) => (
-            <button key={v} title={`${v[0].toUpperCase()}${v.slice(1)} view`} aria-label={`${v} result view`} onClick={() => setView(v)} className={`px-2 py-1 ${view === v ? "bg-accent text-white" : "bg-raised hover:bg-border/60"}`}><Icon size={13} /></button>
-          ))}
-        </div>
       </div>
 
-      <div className="h-[200px] min-h-[90px] resize-y overflow-hidden border-b border-border">
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-border bg-raised px-3">
+        <span className="pane-heading">Query editor</span><span className="text-[11px] text-muted">PartiQL</span>
+      </div>
+      <div style={{ height: editorHeight }} className="min-h-[90px] shrink-0 overflow-hidden">
         <Suspense fallback={<div className="p-2 text-muted">Loading editor…</div>}>
           <SqlEditor value={text} onChange={(v) => { setText(v); setDraft(id, v); setAnalysis(null); }} onRun={() => run()} />
         </Suspense>
       </div>
+      <div role="separator" aria-label="Resize query editor" aria-orientation="horizontal" tabIndex={0}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          resizeEditor(editorHeight + e.movementY);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); resizeEditor(editorHeight + (e.key === "ArrowUp" ? -20 : 20)); }
+        }}
+        className="h-1.5 shrink-0 cursor-row-resize touch-none border-y border-border bg-raised hover:bg-accent/30 focus:bg-accent/30" />
 
       {error && <div className="bg-danger/15 px-3 py-1.5 text-danger">{error}</div>}
       {message && <div className={`${message.includes("Potential full-table scan") || message.includes("Could not ") ? "bg-amber-500/15 text-amber-500" : "bg-ok/15 text-ok"} px-3 py-1.5`}>{message}</div>}
@@ -217,6 +231,14 @@ export function QueryTab({ id }: { id: string }) {
         </div>
       )}
 
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border bg-raised px-3">
+        <span className="pane-heading">Results</span>
+        <div className="flex overflow-hidden rounded border border-border">
+          {([["table", Table], ["json", Braces], ["tree", ListTree], ["documents", FileText]] as const).map(([v, Icon]) => (
+            <button key={v} title={`${v[0].toUpperCase()}${v.slice(1)} view`} aria-label={`${v} result view`} aria-pressed={view === v} onClick={() => setView(v)} className={`px-2 py-1 ${view === v ? "bg-accent/15 text-accent" : "bg-panel hover:bg-raised"}`}><Icon size={13} /></button>
+          ))}
+        </div>
+      </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <ResultViewer view={view} items={items} keyNames={[]} selected={selected} onSelect={setSelected} onOpen={(i) => setViewing(items[i])} />
       </div>

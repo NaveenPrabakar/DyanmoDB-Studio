@@ -3,6 +3,10 @@ import type { ConnectionConfig, ConnectionSummary, MongoCatalog, SavedConnection
 import { studio } from "../lib/studio";
 
 type Theme = "dark" | "light";
+const loadTheme = (): Theme => {
+  try { return localStorage.getItem("nosql-studio.theme") === "dark" ? "dark" : "light"; }
+  catch { return "light"; }
+};
 export interface RunStats { rows: number; scanned?: number; ms: number; cu?: number }
 export const isQueryTab = (id: string) => id.startsWith("query:");
 export const LOG_TAB = "sys:oplog"; // a colon can't appear in a table name, so it can never clash with one
@@ -49,7 +53,7 @@ interface AppState {
 }
 
 export const useApp = create<AppState>((set, get) => ({
-  theme: "dark",
+  theme: loadTheme(),
   connection: null,
   saved: [],
   canStoreSecrets: false,
@@ -80,6 +84,7 @@ export const useApp = create<AppState>((set, get) => ({
     set((s) => {
       const theme = s.theme === "dark" ? "light" : "dark";
       document.documentElement.classList.toggle("dark", theme === "dark");
+      try { localStorage.setItem("nosql-studio.theme", theme); } catch { /* storage unavailable */ }
       return { theme };
     }),
   setShowConnect: (showConnect) => set({ showConnect }),
