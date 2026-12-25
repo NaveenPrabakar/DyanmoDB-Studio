@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { Item } from "@nosql-studio/shared-types";
-import { Play, RefreshCw } from "lucide-react";
+import { Play, RefreshCw, Plus, Pencil, Trash2 } from "lucide-react";
 import { studio } from "../../lib/studio";
 import { useApp } from "../../stores/app";
 import { ResultViewer, type ResultView } from "../items/ResultViewer";
+import { MongoDocumentEditor } from "../items/MongoDocumentEditor";
 
 export function MongoCollectionTab({ collection }: { collection: string }) {
   const info = useApp((s) => s.mongoCatalog?.collections.find((c) => c.name === collection));
+  const readOnly = useApp((s) => s.connection?.readOnly ?? true);
   const [items, setItems] = useState<Item[]>([]);
   const [view, setView] = useState<ResultView>("documents");
   const [selected, setSelected] = useState<number | null>(null);
@@ -19,6 +21,8 @@ export function MongoCollectionTab({ collection }: { collection: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [ms, setMs] = useState(0);
+  const [editor, setEditor] = useState<{ original: string; isNew: boolean } | null>(null);
+  const [changing, setChanging] = useState(false);
   const cursor = useRef<string | null>(null);
   const generation = useRef(0);
 
@@ -53,6 +57,7 @@ export function MongoCollectionTab({ collection }: { collection: string }) {
       cursor.current = res.data.nextToken;
       setToken(res.data.nextToken);
       setItems((previous) => more ? [...previous, ...res.data.items] : res.data.items);
+      if (!more) setSelected(res.data.items.length ? 0 : null);
       setTruncated(res.data.truncated);
       setMs(res.data.ms);
     } catch (e) {
@@ -69,6 +74,34 @@ export function MongoCollectionTab({ collection }: { collection: string }) {
     void run();
     return () => { generation.current++; release(); };
   }, [collection]);
+
+  const selectedId = selected === null ? undefined : items[selected]?._id;
+  async function openDocument(remove = false) {
+    if (selectedId === undefined) return;
+    setChanging(true);
+    setError(null);
+    try {
+      const res = await studio.mongoGetDocument(collection, JSON.stringify(selectedId));
+      if (!res.ok) throw new Error(res.error);
+      if (remove) {
+        if (!confirm("Delete this document? This cannot be undone from the operation log.")) return;
+        const result = await studio.mongoChangeDocument({ kind: "delete", collection, original: res.data });
+        if (!result.ok) throw new Error(result.error);
+        await run();
+      } else setEditor({ original: res.data, isNew: false });
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setChanging(false); }
+  }
+  async function saveDocument(document: string): Promise<string | null> {
+    if (!editor) return "No document is open.";
+    const result = await studio.mongoChangeDocument(editor.isNew
+      ? { kind: "create", collection, document }
+      : { kind: "replace", collection, original: editor.original, document });
+    if (!result.ok) return result.error;
+    setEditor(null);
+    await run();
+    return null;
+  }
 
   return <div className="flex min-h-0 flex-1 flex-col bg-panel">
     <form onSubmit={(e) => { e.preventDefault(); void run(); }} className="space-y-2 border-b border-border p-3">
@@ -96,10 +129,21 @@ export function MongoCollectionTab({ collection }: { collection: string }) {
       <span className="ml-auto text-[12px] text-muted">{info?.type ?? "Collection"} · {items.length} shown · {ms} ms{truncated ? " · Result limit reached" : ""}</span>
       {token && <button disabled={busy} onClick={() => void run(true)} className="rounded border border-border px-2 py-1">Load more</button>}
     </div>
+    <div className="flex items-center gap-2 border-b border-border px-3 py-1">
+      <button disabled={readOnly || changing} onClick={() => setEditor({ original: "{}", isNew: true })}
+        className="flex items-center gap-1 rounded border border-border px-2 py-1"><Plus size={13} /> Add</button>
+      <button disabled={selectedId === undefined || changing} onClick={() => void openDocument()}
+        className="flex items-center gap-1 rounded border border-border px-2 py-1"><Pencil size={13} /> {readOnly ? "View" : "Edit"}</button>
+      <button disabled={readOnly || selectedId === undefined || changing} onClick={() => void openDocument(true)}
+        className="flex items-center gap-1 rounded border border-border px-2 py-1"><Trash2 size={13} /> Delete</button>
+      {selectedId === undefined && <span className="text-[11px] text-muted">Include _id in the projection to edit a document.</span>}
+    </div>
     {error && <div role="alert" className="p-3 text-danger">{error}</div>}
     <div className="min-h-0 flex-1 overflow-auto">
       <ResultViewer view={view} items={items} keyNames={["_id"]} selected={selected} onSelect={setSelected}
         onOpen={(i) => { setSelected(i); setView("documents"); }} />
     </div>
+    {editor && <MongoDocumentEditor initial={editor.original} isNew={editor.isNew} readOnly={readOnly}
+      onSave={saveDocument} onClose={() => setEditor(null)} />}
   </div>;
 }
