@@ -6,7 +6,7 @@
 
 - [DynamoDB architecture and guide](./DynamoDB/README.md)
 - [MongoDB architecture and guide](./MongoDB/README.md)
-- [Redis contracts](./Redis/README.md) · planned runtime support
+- [Redis contracts and connection profiles](./Redis/README.md)
 
 ## Shared runtime
 

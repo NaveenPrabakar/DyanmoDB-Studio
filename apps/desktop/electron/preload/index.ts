@@ -3,6 +3,7 @@ import { IPC, type StudioApi } from "@nosql-studio/shared-types";
 
 // The renderer only ever sees these functions. No credentials, no AWS SDK, no ipcRenderer.
 const api: StudioApi = {
+  testConnection: (config) => ipcRenderer.invoke(IPC.testConnection, config),
   openConnection: (config) => ipcRenderer.invoke(IPC.openConnection, config),
   closeConnection: () => ipcRenderer.invoke(IPC.closeConnection),
   describeTable: (name) => ipcRenderer.invoke(IPC.describeTable, name),

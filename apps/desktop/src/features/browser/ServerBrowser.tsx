@@ -72,9 +72,10 @@ export function ServerBrowser() {
         {connection && (
           <>
             <div onClick={() => setOpen({ ...open, conn: !open.conn })}>
-              <Row depth={0} caret={open.conn} icon={<Server size={14} className="text-ok" />} label={connection.name} hint={connection.engine === "mongodb" ? "MongoDB" : connection.region} />
+              <Row depth={0} caret={open.conn} icon={<Server size={14} className="text-ok" />} label={connection.name} hint={connection.engine === "redis" ? "Redis" : connection.engine === "mongodb" ? "MongoDB" : connection.region} />
             </div>
             {open.conn && connection.engine === "mongodb" && <MongoBrowser filter={filter} />}
+            {open.conn && connection.engine === "redis" && <div className="px-4 py-2 text-muted">Database {connection.redis?.database ?? 0} · Key explorer pending</div>}
             {open.conn && connection.engine === "dynamodb" && (
               <>
                 <div onClick={() => setOpen({ ...open, tables: !open.tables })}>
@@ -112,7 +113,7 @@ export function ServerBrowser() {
           </>
         )}
       </div>
-      <div className="border-t border-border px-2 py-1 text-[11px] text-muted">Double-click a {connection?.engine === "mongodb" ? "collection" : "table"} to open it</div>
+      <div className="border-t border-border px-2 py-1 text-[11px] text-muted">{connection?.engine === "redis" ? "Redis connection active" : `Double-click a ${connection?.engine === "mongodb" ? "collection" : "table"} to open it`}</div>
       <Suspense fallback={null}>
         {creating && <CreateTableDialog onClose={() => setCreating(false)} />}
         {deleting && <DeleteTableDialog table={deleting} onClose={() => setDeleting(null)} />}

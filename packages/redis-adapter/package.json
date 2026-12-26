@@ -1,0 +1,11 @@
+{
+  "name": "@nosql-studio/redis-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "@nosql-studio/database-core": "*",
+    "@nosql-studio/shared-types": "*",
+    "redis": "^5.0.0"
+  }
+}

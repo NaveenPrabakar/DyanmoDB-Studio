@@ -214,6 +214,7 @@ app.post("/api/ai/chat", route(async (req, res) => {
   }
 }));
 
+app.post("/api/connection/test", route(async (req, res) => res.json(await studioService.testConnection(req.body))));
 app.post("/api/connection/open", route(async (req, res) => res.json(await studioService.openConnection(req.body))));
 app.post("/api/connection/close", route(async (_req, res) => res.json(await studioService.closeConnection())));
 app.post("/api/table/describe", route(async (req, res) => res.json(await studioService.describeTable(req.body?.name))));

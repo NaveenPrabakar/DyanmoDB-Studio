@@ -16,6 +16,7 @@ const post = async <T>(url: string, body: unknown = {}): Promise<Result<T>> => {
 };
 
 const httpStudio: StudioApi = {
+  testConnection: (config) => post("/api/connection/test", config),
   openConnection: (config) => post("/api/connection/open", config),
   closeConnection: () => post("/api/connection/close"),
   describeTable: (name) => post("/api/table/describe", { name }),

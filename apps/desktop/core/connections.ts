@@ -52,7 +52,7 @@ const write = (connections: StoredConnection[]) => {
 
 const toSaved = (r: StoredConnection): SavedConnection => ({
   id: r.id, name: r.name, engine: r.engine, region: r.region, auth: r.auth,
-  database: r.database, host: r.host, port: r.port, tlsEnabled: r.tlsEnabled,
+  database: r.database, host: r.host, port: r.port, tlsEnabled: r.tlsEnabled, redis: r.redis,
   profile: r.profile, endpoint: r.endpoint, environment: r.environment ?? "development", tlsCaCertificate: r.tlsCaCertificate,
   ssh: r.ssh, readOnly: r.readOnly ?? true, allowSchemaChanges: r.allowSchemaChanges ?? false, hasSecret: !!r.secrets,
   hasAccessKeySecret: r.hasAccessKeySecret ?? (r.auth === "keys" && !!r.secrets),
@@ -64,12 +64,12 @@ export const listSaved = (): SavedConnection[] => read().map(toSaved);
 export function withStoredSecrets(c: ConnectionConfig): ConnectionConfig {
   if (!c.id) return c;
   const stored = read().find((r) => r.id === c.id);
-  if (!stored?.secrets) return c;
+  if (!stored?.secrets || stored.engine !== c.engine) return c;
   try {
     const secrets = JSON.parse(box.decrypt(stored.secrets)) as ConnectionSecrets;
     return {
       ...c,
-      ...(c.engine === "mongodb" && !c.connectionString && secrets.connectionString ? { connectionString: secrets.connectionString } : {}),
+      ...((c.engine === "mongodb" || c.engine === "redis") && !c.connectionString && secrets.connectionString ? { connectionString: secrets.connectionString } : {}),
       ...(c.auth === "keys" && !c.accessKeyId ? {
         accessKeyId: secrets.accessKeyId, secretAccessKey: secrets.secretAccessKey, sessionToken: secrets.sessionToken,
       } : {}),
@@ -81,10 +81,10 @@ export function saveConnection(c: ConnectionConfig): void {
   const list = read();
   const prev = list.find((r) => r.id === c.id);
   const { accessKeyId, secretAccessKey, sessionToken, connectionString, ssh, allowProductionWrites: _sessionUnlock, ...rest } = c;
-  const previous = prev?.secrets && box.available ? JSON.parse(box.decrypt(prev.secrets)) as ConnectionSecrets : undefined;
+  const previous = prev?.engine === c.engine && prev.secrets && box.available ? JSON.parse(box.decrypt(prev.secrets)) as ConnectionSecrets : undefined;
   const secrets: ConnectionSecrets = { ...(previous ?? {}) };
 
-  if (c.engine === "mongodb") {
+  if (c.engine === "mongodb" || c.engine === "redis") {
     delete secrets.accessKeyId; delete secrets.secretAccessKey; delete secrets.sessionToken;
     if (connectionString) secrets.connectionString = connectionString;
   } else {
@@ -98,7 +98,7 @@ export function saveConnection(c: ConnectionConfig): void {
     }
   }
 
-  let encrypted = prev?.secrets && !box.available ? prev.secrets : undefined;
+  let encrypted = prev?.engine === c.engine && prev.secrets && !box.available ? prev.secrets : undefined;
   if (box.available && Object.keys(secrets).length) encrypted = box.encrypt(JSON.stringify(secrets));
   if (box.available && !Object.keys(secrets).length) encrypted = undefined;
   const storedSsh = ssh;
