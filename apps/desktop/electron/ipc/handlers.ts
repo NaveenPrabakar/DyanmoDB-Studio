@@ -9,6 +9,7 @@ const guard = async <T>(fn: () => Promise<T>): Promise<Result<T>> => {
 };
 
 export function registerIpc() {
+  ipcMain.handle(IPC.testConnection, (_e, config: ConnectionConfig) => studioService.testConnection(config));
   ipcMain.handle(IPC.openConnection, (_e, config: ConnectionConfig) => studioService.openConnection(config));
   ipcMain.handle(IPC.closeConnection, () => studioService.closeConnection());
   ipcMain.handle(IPC.describeTable, (_e, name: string) => studioService.describeTable(name));

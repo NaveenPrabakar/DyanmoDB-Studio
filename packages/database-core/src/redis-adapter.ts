@@ -5,7 +5,7 @@ import { UnsupportedEngineOperationError, type EngineFeature } from "./capabilit
 /** Base for Redis implementations. Table operations are never mapped to Redis keys. */
 export abstract class RedisDatabaseAdapter implements DatabaseAdapter {
   readonly engine = "redis" as const;
-  abstract readonly redis: RedisOperations;
+  readonly redis?: RedisOperations;
   abstract connect(config: ConnectionConfig): Promise<void>;
   abstract disconnect(): Promise<void>;
 

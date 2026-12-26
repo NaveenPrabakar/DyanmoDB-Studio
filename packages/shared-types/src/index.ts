@@ -243,6 +243,7 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 export const IPC = {
   openConnection: "connection:open",
+  testConnection: "connection:test",
   closeConnection: "connection:close",
   describeTable: "table:describe",
   getRecoveryStatus: "table:recovery-status",
@@ -293,6 +294,7 @@ export const IPC = {
 
 /** The only surface the renderer gets (exposed as window.studio by the preload script). */
 export interface StudioApi {
+  testConnection(config: ConnectionConfig): Promise<Result<null>>;
   openConnection(config: ConnectionConfig): Promise<Result<{ summary: ConnectionSummary; tables: string[] }>>;
   closeConnection(): Promise<Result<null>>;
   describeTable(name: string): Promise<Result<TableDetails>>;

@@ -4,7 +4,13 @@
 
 ## Scope
 
-The Redis contract targets standalone Redis. Cluster topology and module-specific types are outside its scope. Redis is not yet available in the connection dialog or registered as a runtime adapter.
+The Redis contract targets standalone Redis. Cluster topology and module-specific types are outside its scope. Connection profiles and the connection lifecycle are available. Key browsing and editing are planned for later tickets.
+
+## Connection profiles
+
+Open **Connections**, select **Redis**, and enter a host, port and database number. Alternatively, enter a `redis://` or `rediss://` URI. The selected database number overrides the URI path.
+
+Use **Test connection** to check the profile without replacing the active connection. **Connect** opens the profile in the workbench. Saved profiles can be edited, duplicated, imported and exported using the Connections dialog.
 
 ## Model
 
@@ -15,6 +21,6 @@ The Redis contract targets standalone Redis. Cluster topology and module-specifi
 
 ## Adapter boundary
 
-`RedisOperations` defines key scanning, inspection, writes, expiration, stream access and transfer. `RedisDatabaseAdapter` supplies explicit failures for table, PartiQL, vector and managed recovery operations. A concrete Redis implementation and runtime registration are planned for subsequent tickets.
+`RedisOperations` defines key scanning, inspection, writes, expiration, stream access and transfer. `RedisDatabaseAdapter` supplies explicit failures for table, PartiQL, vector and managed recovery operations. `packages/redis-adapter` provides connection lifecycle and is registered by the Studio service. Key operations remain planned for subsequent tickets.
 
 `getEngineCapabilities` describes the contract for each engine. These descriptors are independent of runtime adapter registration. Use `requireEngineCapability` or `requireRedisOperations` when selecting an engine-specific operation.

@@ -8,10 +8,12 @@ import type { SaveQueryInput } from "@nosql-studio/shared-types";
 import { createAdapter, registerAdapter, type DatabaseAdapter } from "@nosql-studio/database-core";
 import { DynamoDbAdapter } from "@nosql-studio/dynamodb-adapter";
 import { MongoDbAdapter } from "@nosql-studio/mongodb-adapter";
+import { RedisDbAdapter, redisConnectionUrl } from "@nosql-studio/redis-adapter";
 import { fetchWithTimeout, getProviderTimeoutMs, ProviderTimeoutError } from "./provider-http";
 
 registerAdapter("dynamodb", () => new DynamoDbAdapter());
 registerAdapter("mongodb", () => new MongoDbAdapter());
+registerAdapter("redis", () => new RedisDbAdapter());
 
 const opt = z.string().optional();
 const SshTunnelSchema = z.object({
@@ -32,7 +34,7 @@ const SshTunnelSchema = z.object({
 const ConnectionSchema = z.object({
   id: z.string(),
   name: z.string().min(1, "Give the connection a name"),
-  engine: z.enum(["dynamodb", "mongodb"]),
+  engine: z.enum(["dynamodb", "mongodb", "redis"]),
   region: z.string().min(1, "Region is required"),
   auth: z.enum(["profile", "keys", "local", "default", "uri"]),
   profile: opt,
@@ -40,6 +42,7 @@ const ConnectionSchema = z.object({
   secretAccessKey: opt,
   sessionToken: opt,
   connectionString: z.string().max(4096).optional(),
+  redis: z.object({ database: z.number().int().min(0).max(2147483647), topology: z.literal("standalone") }).optional(),
   database: z.string().trim().max(255).optional(),
   host: z.string().trim().max(253).optional(),
   port: z.number().int().min(1).max(65535).optional(),
@@ -62,8 +65,12 @@ const ConnectionSchema = z.object({
     } else if (!c.host?.trim() || !c.database?.trim()) {
       ctx.addIssue({ code: "custom", path: ["connectionString"], message: "Enter a MongoDB connection URI, or provide both a host and database." });
     }
+  } else if (c.engine === "redis") {
+    if (c.auth !== "uri") ctx.addIssue({ code: "custom", path: ["auth"], message: "Redis connections must use URI authentication." });
+    try { redisConnectionUrl(c as ConnectionConfig); }
+    catch (error) { ctx.addIssue({ code: "custom", path: ["connectionString"], message: error instanceof Error ? error.message : "Invalid Redis connection." }); }
   } else if (c.auth === "uri") {
-    ctx.addIssue({ code: "custom", path: ["auth"], message: "URI authentication is only available for MongoDB." });
+    ctx.addIssue({ code: "custom", path: ["auth"], message: "URI authentication requires MongoDB or Redis." });
   }
   if (c.engine === "mongodb" && c.tlsCaCertificate && c.tlsEnabled === false) {
     ctx.addIssue({ code: "custom", path: ["tlsCaCertificate"], message: "Enable TLS before supplying a custom MongoDB CA certificate." });
@@ -278,6 +285,13 @@ const wrap = async <T>(fn: () => Promise<T>): Promise<Result<T>> => {
 /** The real implementation of StudioApi. Electron (IPC) and the web server (HTTP) both just forward to this. */
 // pickImportFile and saveExport are platform-specific (native dialogs / browser), so each host provides them.
 export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
+  testConnection: (raw) => wrap(async () => {
+    const config = ConnectionSchema.parse(withStoredSecrets(raw)) as ConnectionConfig;
+    const candidate = createAdapter(config.engine);
+    try { await candidate.connect(config); }
+    finally { await candidate.disconnect(); }
+    return null;
+  }),
   openConnection: (raw) =>
     wrap(async () => {
       const config = ConnectionSchema.parse(withStoredSecrets(raw)) as ConnectionConfig; // restore privileged secrets before validating saved profiles
@@ -287,18 +301,18 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
       try {
         next = createAdapter(config.engine);
         await next.connect(config);
-        const tables = await next.listTables();
+        const tables = config.engine === "redis" ? [] : await next.listTables();
         await adapter?.disconnect();
         adapter = next;
         readOnly = config.environment === "production" && config.allowProductionWrites !== true ? true : config.readOnly ?? true;
         allowSchema = !readOnly && config.allowSchemaChanges === true;
         current = who;
         keyCache.clear();
-        const { id, name, engine, region, endpoint, database, host, port, tlsEnabled } = config;
+        const { id, name, engine, region, endpoint, database, host, port, tlsEnabled, redis } = config;
         const mode = readOnly ? "read-only" : allowSchema ? "read/write + schema changes" : "read/write";
         // Only the auth *method* is logged, never keys or tokens.
         record({ kind: "connection.open", summary: `Connected to ${name} (${region}${endpoint ? `, ${endpoint}` : ""}) as ${mode}`, ok: true, details: { auth: config.auth, readOnly, allowSchemaChanges: allowSchema, endpoint } }, who);
-        return { summary: { id, name, engine, region, endpoint, database, host, port, tlsEnabled, environment: config.environment, ssh: config.ssh ? {
+        return { summary: { id, name, engine, region, endpoint, database, host, port, tlsEnabled, redis, environment: config.environment, ssh: config.ssh ? {
           host: config.ssh.host, port: config.ssh.port, username: config.ssh.username,
           targetHost: config.ssh.targetHost, targetPort: config.ssh.targetPort, hostFingerprint: config.ssh.hostFingerprint,
           auth: config.ssh.auth, tls: config.ssh.tls, tlsServerName: config.ssh.tlsServerName,
@@ -590,7 +604,7 @@ export const studioService: Omit<StudioApi, "pickImportFile" | "saveExport"> = {
   listConnections: () => wrap(async () => ({ connections: listSaved(), canStoreSecrets: canStoreSecrets() })),
   saveConnection: (raw) =>
     wrap(async () => {
-      saveConnection(ConnectionSchema.parse(raw) as ConnectionConfig);
+      saveConnection(ConnectionSchema.parse(withStoredSecrets(raw)) as ConnectionConfig);
       return { connections: listSaved(), canStoreSecrets: canStoreSecrets() };
     }),
   duplicateConnection: (id, newId, name) =>
