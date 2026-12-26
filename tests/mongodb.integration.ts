@@ -101,6 +101,26 @@ test("filtered cursor pages, invalid queries, aggregation and indexes", async ()
   await adapter.mongoDropIndex("docs", "group_value");
 });
 
+test("projected pages retain BSON values and an explicitly closed cursor cannot be resumed", async () => {
+  const collection = "projected_pages";
+  const id = new BSON.ObjectId();
+  await adapter.mongoChangeDocument({
+    kind: "create", collection,
+    document: BSON.EJSON.stringify({ _id: id, label: "first", extra: 42 }),
+  });
+  await adapter.mongoChangeDocument({
+    kind: "create", collection,
+    document: '{"label":"second","extra":43}',
+  });
+  const page = await adapter.mongoFind({
+    collection, filter: "{}", projection: '{"label":1}', sort: '{"label":1}', limit: 10, pageSize: 1,
+  });
+  assert.deepEqual(page.items[0], { _id: { $oid: id.toHexString() }, label: "first" });
+  assert.ok(page.nextToken);
+  await adapter.mongoCloseCursor(page.nextToken);
+  await assert.rejects(adapter.mongoFind({ token: page.nextToken }), /expired/);
+});
+
 test("streamed import and export report duplicate and invalid records", async () => {
   const input = path.join(temp, "docs.jsonl");
   const id = new BSON.ObjectId();

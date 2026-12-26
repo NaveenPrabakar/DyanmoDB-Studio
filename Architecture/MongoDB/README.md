@@ -22,6 +22,44 @@ flowchart LR
 - `apps/desktop/core/service.ts` registers the MongoDB and DynamoDB adapters.
 - `packages/shared-types` contains the request and response types used by the UI and service.
 
+## Local development and deployment
+
+Use Node.js 22 or newer and install the workspace dependencies with `npm ci`. Start the desktop app with `npm run dev`, or start the web app with `docker compose up --build` and open [localhost:3000](http://localhost:3000).
+
+For a disposable local MongoDB instance, start the pinned Compose service from the repository root.
+
+```powershell
+docker compose -f tests/mongodb.compose.yml up -d --wait
+```
+
+In the desktop app, select **Connections → MongoDB** and enter `mongodb://127.0.0.1:27018/studio`. For a web container, the host address refers to the container itself. Start both services on the same Compose network instead.
+
+```powershell
+docker compose -f docker-compose.yml -f tests/mongodb.compose.yml up --build --wait
+```
+
+Use `mongodb://mongodb:27017/studio` in the web connection dialog with this combined setup. The test service uses temporary storage and is intended for local development. Stop the same Compose stack when finished.
+
+## Example workflow
+
+Open a collection in Object Explorer. In **Documents**, enter a filter such as `{"status":"active"}`, a sort such as `{"createdAt":-1}`, and an optional projection such as `{"status":1}`. Run the find and load additional pages as needed. Open a document to inspect its Extended JSON representation.
+
+For aggregation, open **Aggregation** and enter a JSON pipeline such as `[{"$match":{"status":"active"}},{"$limit":20}]`. The result limit bounds the displayed results. Use **Indexes** for collection index management.
+
+## Capabilities and limitations
+
+MongoDB uses collection documents and JSON filters. DynamoDB PartiQL, table billing, managed backups, point-in-time recovery and DynamoDB vector search are unavailable through the MongoDB adapter. Aggregation output stages are unavailable in the workbench, and aggregation results are time limited. Imports and exports support JSON, JSON Lines and BSON.
+
+## Integration tests
+
+```powershell
+docker compose -f tests/mongodb.compose.yml up -d --wait
+npm run test:mongodb
+docker compose -f tests/mongodb.compose.yml down
+```
+
+The suite uses a randomly named local database and removes it after the run. Set `MONGODB_TEST_URI` to use another local instance. CI runs the suite against the pinned Compose service. The regular `npm test` command runs unit tests without a MongoDB server.
+
 ## Browsing and documents
 
 ```mermaid
