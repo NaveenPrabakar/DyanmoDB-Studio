@@ -1,0 +1,46 @@
+/** Redis contracts describe standalone instances. Cluster and module-specific types are outside this contract. */
+export interface RedisConnectionOptions {
+  database: number;
+  topology: "standalone";
+}
+
+export const REDIS_KEY_TYPES = ["string", "hash", "list", "set", "sorted-set", "stream"] as const;
+export type RedisKeyType = (typeof REDIS_KEY_TYPES)[number];
+
+/** Preserve arbitrary Redis bytes without requiring UTF-8 decoding. */
+export interface RedisBytes { encoding: "utf8" | "base64"; data: string }
+export interface RedisKeyRef { key: RedisBytes; type: RedisKeyType | "unsupported" }
+export interface RedisScanRequest { cursor: string; pattern?: RedisBytes; count?: number }
+export interface RedisScanPage { keys: RedisKeyRef[]; nextCursor: string }
+
+export interface RedisStreamEntry { id: string; fields: { field: RedisBytes; value: RedisBytes }[] }
+export type RedisValue =
+  | { type: "string"; value: RedisBytes }
+  | { type: "hash"; fields: { field: RedisBytes; value: RedisBytes }[] }
+  | { type: "list"; values: RedisBytes[] }
+  | { type: "set"; members: RedisBytes[] }
+  | { type: "sorted-set"; members: { member: RedisBytes; score: number }[] }
+  | { type: "stream"; entries: RedisStreamEntry[] };
+
+export type RedisExpiration = { kind: "persistent" } | { kind: "expires"; ttlMs: number };
+export type RedisExpirationChange = { kind: "keep" } | RedisExpiration;
+export interface RedisKeySnapshot { key: RedisBytes; value: RedisValue; expiration: RedisExpiration }
+export interface RedisStreamReadRequest { key: RedisBytes; afterId?: string; count: number }
+export interface RedisStreamPage { entries: RedisStreamEntry[]; nextId: string | null }
+
+/** Transfer records retain key type, byte encoding and remaining TTL in milliseconds. */
+export interface RedisTransferRecord { version: 1; snapshot: RedisKeySnapshot }
+export interface RedisTransferResult { written: number; skipped: number; failed: number; firstError?: string }
+
+/** Optional engine-specific operations. Implementations must report unsupported operations explicitly. */
+export interface RedisOperations {
+  scan(request: RedisScanRequest): Promise<RedisScanPage>;
+  inspect(key: RedisBytes): Promise<RedisKeySnapshot | null>;
+  put(key: RedisBytes, value: Exclude<RedisValue, { type: "stream" }>, expiration: RedisExpirationChange): Promise<void>;
+  delete(key: RedisBytes): Promise<boolean>;
+  setExpiration(key: RedisBytes, expiration: RedisExpirationChange): Promise<boolean>;
+  readStream(request: RedisStreamReadRequest): Promise<RedisStreamPage>;
+  appendStream(key: RedisBytes, fields: RedisStreamEntry["fields"]): Promise<string>;
+  exportKeys(request: RedisScanRequest, signal: AbortSignal): AsyncIterable<RedisTransferRecord>;
+  importKeys(records: RedisTransferRecord[]): Promise<RedisTransferResult>;
+}

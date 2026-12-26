@@ -1,4 +1,7 @@
-export type Engine = "dynamodb" | "mongodb";
+import type { RedisConnectionOptions } from "./redis";
+export * from "./redis";
+
+export type Engine = "dynamodb" | "mongodb" | "redis";
 export type AuthMethod = "profile" | "keys" | "local" | "default" | "uri";
 export type Environment = "development" | "staging" | "production";
 
@@ -26,8 +29,9 @@ export interface ConnectionConfig {
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
-  /** MongoDB connection URI; treated as a secret and never returned to the renderer. */
+  /** Database connection URI for URI-based engines. */
   connectionString?: string;
+  redis?: RedisConnectionOptions;
   database?: string;
   host?: string;
   port?: number;
@@ -42,7 +46,8 @@ export interface ConnectionConfig {
 }
 
 /** What the renderer is allowed to see about a connection (no secrets). */
-export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "database" | "host" | "port" | "tlsEnabled" | "environment" | "readOnly" | "allowSchemaChanges"> & { ssh?: SavedSshTunnel };
+export type ConnectionSummary = Pick<ConnectionConfig, "id" | "name" | "engine" | "region" | "endpoint" | "database" | "host" | "port" | "tlsEnabled" | "environment" | "readOnly" | "allowSchemaChanges" | "redis"> & { ssh?: SavedSshTunnel };
+export type RedisConnectionConfig = ConnectionConfig & { engine: "redis"; auth: "uri"; redis: RedisConnectionOptions };
 
 export type KeyType = "S" | "N" | "B";
 export interface KeyDef { name: string; type: KeyType }
@@ -106,13 +111,13 @@ export interface TableBackup {
 /** A stored connection as the UI sees it. Secrets never leave the main process / server. */
 export interface SavedConnection {
   id: string; name: string; engine: Engine; region: string; auth: AuthMethod;
-  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; environment: Environment; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; redis?: RedisConnectionOptions; environment: Environment; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
   readOnly: boolean; allowSchemaChanges: boolean; hasSecret: boolean; hasAccessKeySecret: boolean;
 }
 export interface SavedConnections { connections: SavedConnection[]; canStoreSecrets: boolean }
 export interface PortableConnection {
   name: string; engine: Engine; region: string; auth: AuthMethod; environment: Environment;
-  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
+  profile?: string; endpoint?: string; database?: string; host?: string; port?: number; tlsEnabled?: boolean; redis?: RedisConnectionOptions; tlsCaCertificate?: string; ssh?: SavedSshTunnel;
   readOnly: boolean; allowSchemaChanges: boolean;
 }
 export interface PortableConnections { version: 1; connections: PortableConnection[] }
