@@ -1,7 +1,12 @@
-import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, Engine, MongoCatalog, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse } from "@nosql-studio/shared-types";
+import type { ConnectionConfig, CreateTableSpec, PointInTimeRecoveryInfo, TableBackup, TableChange, Engine, MongoCatalog, Item, ItemsPage, ItemsRequest, StatementRequest, StatementResult, TableDetails, VectorSearchRequest, VectorSearchResponse, RedisOperations } from "@nosql-studio/shared-types";
+import { UnsupportedEngineOperationError } from "./capabilities";
+export * from "./capabilities";
+export { RedisDatabaseAdapter } from "./redis-adapter";
 
 /** Every database engine implements this. The UI only ever talks to this shape. */
 export interface DatabaseAdapter {
+  /** Redis operations are separate from DynamoDB tables and MongoDB collections. */
+  readonly redis?: RedisOperations;
   mongoExportDocuments?(source: Extract<import("@nosql-studio/shared-types").ExportSource, { kind: "mongo" }>, limit: number, signal: AbortSignal): AsyncIterable<import("@nosql-studio/shared-types").Item>;
   mongoImportBatch?(collection: string, items: import("@nosql-studio/shared-types").Item[]): Promise<{ written: number; skipped: number; failed: number; firstError?: string }>;
   mongoIndexes?(collection: string): Promise<import("@nosql-studio/shared-types").MongoIndex[]>;
@@ -41,8 +46,21 @@ export interface DatabaseAdapter {
 
 const factories = new Map<Engine, () => DatabaseAdapter>();
 export const registerAdapter = (engine: Engine, factory: () => DatabaseAdapter) => void factories.set(engine, factory);
+export class UnregisteredEngineError extends Error {
+  constructor(readonly engine: Engine) {
+    super(`No adapter registered for engine "${engine}"`);
+    this.name = "UnregisteredEngineError";
+  }
+}
 export const createAdapter = (engine: Engine): DatabaseAdapter => {
   const f = factories.get(engine);
-  if (!f) throw new Error(`No adapter registered for engine "${engine}"`);
+  if (!f) throw new UnregisteredEngineError(engine);
   return f();
 };
+
+export function requireRedisOperations(adapter: DatabaseAdapter): RedisOperations {
+  if (adapter.engine !== "redis" || !adapter.redis) {
+    throw new UnsupportedEngineOperationError(adapter.engine, "redis-keyspace");
+  }
+  return adapter.redis;
+}
